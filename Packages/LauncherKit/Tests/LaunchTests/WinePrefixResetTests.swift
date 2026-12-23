@@ -148,6 +148,22 @@ import TestSupport
         }
     }
 
+    @Test func privateServerPrefixIsNeverResetOrMarkedForGameData() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
+        let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector())
+        let isolated = try SafeRelativePath("Prefixes/ps-starrail-d3dmetal-wine11.20-gptk4.0b3")
+        // A marker the request would remove from an official prefix to ask for a new copy.
+        let kept = try ["user.reg", GameDataTransfer.markerName].map { try SafeRelativePath("\(isolated)/\($0)") }
+        let marker = try SafeRelativePath("Prefixes/starrail-dxmt/\(GameDataTransfer.markerName)")
+        for path in kept + [marker] { try fs.writeAtomically(Data("saved".utf8), to: path) }
+        _ = try await resetter.requestGameDataCopy(game: "starrail", profile: .primary)
+        #expect(try fs.itemType(at: marker) == nil)
+        #expect(try await resetter.preview(game: "starrail").profileSlots == ["1"])
+        try await resetter.reset(game: "starrail")
+        #expect(try fs.itemType(at: SafeRelativePath("Prefixes/starrail-dxmt")) == nil)
+        for path in kept { #expect(try fs.readFile(at: path, maxBytes: 100) == Data("saved".utf8)) }
+    }
+
     @Test(arguments: ["Games/genshin/launch-session.json", "Games/genshin/move-journal.json"])
     func durableJournalBlocksEvenWhenUnreadable(path: String) async throws {
         let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)

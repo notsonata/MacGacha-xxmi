@@ -132,20 +132,40 @@ import Testing
     }
 
     /// Only a report about a fork feature goes to the fork, and it says no more than on or off.
-    @Test(arguments: [LaunchModes(mods: true), LaunchModes(mods: false), LaunchModes(), nil])
-    func forkModesAreStatedAndRouteTheReport(modes: LaunchModes?) throws {
+    @Test(arguments: [
+        (LaunchModes(mods: true), "mods on, private server off"),
+        (LaunchModes(mods: false), "mods off, private server off"),
+        (LaunchModes(), "private server off"),
+        (LaunchModes(mods: false, privateServer: true), "mods off, private server on"),
+        (LaunchModes(privateServer: true), "private server on"),
+        (nil, nil),
+    ] as [(LaunchModes?, String?)])
+    func forkModesAreStatedAndRouteTheReport(modes: LaunchModes?, line: String?) throws {
         let context = LaunchIssueContext(game: try #require(GameDefinition.find("starrail")),
             configuration: try configuration(modes: modes), problem: .failure(.watch, .process))
         let draft = LaunchIssueDraft(system: system, legacy: false, context: context)
-        let fork = modes?.mods == true
+        let fork = modes?.mods == true || modes?.privateServer == true
         let query = try parameters(draft, path: fork ? "/notsonata/MacGacha-xxmi/issues/new" : "/deruta74/MacGacha/issues/new")
         let settings = try #require(query["settings"])
-        switch modes?.mods {
-        case true?: #expect(settings.hasSuffix("\nXXMI fork — mods on."))
-        case false?: #expect(settings.hasSuffix("\nXXMI fork — mods off."))
-        case nil: #expect(!settings.contains("XXMI fork"))
-        }
+        if let line { #expect(settings.hasSuffix("\nXXMI fork — \(line).")) } else { #expect(!settings.contains("XXMI fork")) }
         #expect(query["version"] == "0.5.0 (legacy), XXMI fork build")
+    }
+
+    /// An attempt can fail before it has a configuration.
+    @Test func earlyPrivateServerFailureIsRoutedWithoutAConfiguration() throws {
+        let context = LaunchIssueContext(game: try #require(GameDefinition.find("starrail")), configuration: nil,
+            problem: .failure(.preflight, .unknown), modes: LaunchModes(privateServer: true))
+        let draft = LaunchIssueDraft(system: system, legacy: false, context: context)
+        let query = try parameters(draft, path: "/notsonata/MacGacha-xxmi/issues/new")
+        #expect(query["settings"] == "XXMI fork — private server on.")
+    }
+
+    @Test func launchBlockedByPrivateServerSettingsIsRoutedToTheForkWithoutClaimingTheMode() throws {
+        let context = LaunchIssueContext(game: try #require(GameDefinition.find("starrail")), configuration: nil,
+            problem: .failure(.preflight, .unknown), privateServerBlocked: true)
+        let query = try parameters(LaunchIssueDraft(system: system, legacy: false, context: context),
+            path: "/notsonata/MacGacha-xxmi/issues/new")
+        #expect(query["settings"] == "XXMI fork — private server settings blocked the launch.")
     }
 
     private func parameters(_ draft: LaunchIssueDraft, path: String = "/deruta74/MacGacha/issues/new") throws -> [String: String] {

@@ -811,7 +811,7 @@ private func resolvedLaunch(_ f: ManagerFixture, selection: LaunchRuntimeSelecti
         let diagnosis = try #require(failure.diagnosis)
         #expect(spawner.calls.isEmpty)
         #expect(!diagnosis.moddedAttempt)
-        #expect(diagnosis.attempted?.modes == nil)
+        #expect(diagnosis.attempted?.modes?.mods == nil)
         #expect(diagnosis.comparison?.changes == [])
         #expect(diagnosis.retryID == nil)
         #expect(try await f.journal() == nil)

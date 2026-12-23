@@ -268,6 +268,32 @@ import Testing
         }
     }
 
+    /// The private server's shutdown and recovery scans: an unreadable member
+    /// of the recorded server group is uncertain only when the scope carries
+    /// the boot the group was recorded in. Without it the group is ignored and
+    /// the member is taken for a foreign process.
+    @Test func recordedServerGroupNeedsItsBootToMakeAnUnreadableMemberUncertain() throws {
+        let inspector = SystemProcessInspector(kernel: GroupInspectionFixture())
+        let leader: Set<ProcessIdentity> = [ProcessIdentity(pid: 700, startTime: 1_500_000)]
+        let scoped = ProcessInspectionScope(executableRoots: [URL(fileURLWithPath: "/server")], processGroupIDs: [700],
+            identities: leader, bootSessionUUID: "boot")
+        #expect(throws: ProcessInspectionError.incompleteScan) {
+            try inspector.processes(environmentContains: "MACGACHA_PRIVATE_SERVER_SESSION", value: "session", scope: scoped)
+        }
+        let withoutBoot = ProcessInspectionScope(executableRoots: [URL(fileURLWithPath: "/server")], processGroupIDs: [700],
+            identities: leader)
+        #expect(try inspector.processes(environmentContains: "MACGACHA_PRIVATE_SERVER_SESSION", value: "session",
+            scope: withoutBoot).isEmpty)
+    }
+
+    @Test func unreadableProcessRunningFromTheServerFolderIsUncertain() {
+        let inspector = SystemProcessInspector(kernel: InspectionFixture(failure: .unreadable, path: "/server/March7thHoney"))
+        #expect(throws: ProcessInspectionError.incompleteScan) {
+            try inspector.processes(environmentContains: "TAG", value: "match",
+                scope: ProcessInspectionScope(executableRoots: [URL(fileURLWithPath: "/server")]))
+        }
+    }
+
     @Test func unreadableGameProcessMakesInspectionIncomplete() {
         let inspector = SystemProcessInspector(kernel: InspectionFixture(failure: .unreadable, path: "/games/hsr/Game.exe"))
         let scope = ProcessInspectionScope(executableRoots: [URL(fileURLWithPath: "/games/hsr")])

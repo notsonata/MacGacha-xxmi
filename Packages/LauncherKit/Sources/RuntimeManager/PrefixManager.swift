@@ -97,7 +97,7 @@ package func removeStoragePrefix(at path: SafeRelativePath) throws {
                 // Failed/cancelled upgrades remain upgrading for every runtime request.
                 let upgrading = PrefixMarker(schemaVersion: PrefixMarker.schema, game: game, backend: identifier,
                     state: .upgrading, wineBinaryPath: binary.path, wineBinaryIdentity: identity, createdAt: existing.createdAt, bundleID: runtimeDigest == nil ? nil : identifier, runtimeDigest: runtimeDigest,
-                    nativeProxyOverrides: existing.nativeProxyOverrides)
+                    nativeProxyOverrides: existing.nativeProxyOverrides, privateServerOverrides: existing.privateServerOverrides)
                 try Self.writeMarker(upgrading, fs: fs, to: marker, pending: pending)
                 arguments = ["wineboot", "-u"]
             } else {
@@ -133,7 +133,7 @@ package func removeStoragePrefix(at path: SafeRelativePath) throws {
             }
             let readiness = PrefixMarker(schemaVersion: PrefixMarker.schema, game: game, backend: identifier,
                 state: .ready, wineBinaryPath: binary.path, wineBinaryIdentity: identity, createdAt: existing?.createdAt ?? Date(), bundleID: runtimeDigest == nil ? nil : identifier, runtimeDigest: runtimeDigest,
-                nativeProxyOverrides: existing?.nativeProxyOverrides)
+                nativeProxyOverrides: existing?.nativeProxyOverrides, privateServerOverrides: existing?.privateServerOverrides)
             try Self.writeMarker(readiness, fs: fs, to: marker, pending: pending)
             return url
         } catch {
@@ -221,12 +221,15 @@ package func removeStoragePrefix(at path: SafeRelativePath) throws {
         // permission to reset the prefix and discard its recovery ownership.
         let header = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         let claimsOwnership = header?["nativeProxyOverrides"].map { !($0 is NSNull) } ?? false
+        let claimsPrivateServer = header?["privateServerOverrides"].map { !($0 is NSNull) } ?? false
         guard let marker = try? decoder.decode(PrefixMarker.self, from: data),
               marker.schemaVersion == PrefixMarker.schema, marker.createdAt.timeIntervalSince1970.isFinite else {
             if claimsOwnership { throw LauncherError.io("Prefix with native proxy ownership requires recovery; it cannot be reset") }
+            if claimsPrivateServer { throw LauncherError.io("Prefix with private server override ownership requires recovery; it cannot be reset") }
             return nil
         }
         try marker.nativeProxyOverrides?.validate()
+        try marker.privateServerOverrides?.validate()
         if let storedGame = marker.game, storedGame != game { throw LauncherError.io("Prefix game mismatch") }
         return marker
     }
@@ -258,9 +261,12 @@ struct PrefixMarker: Codable {
     /// Present only while this app owns the ZZZ native-proxy per-app overrides. Wine upgrades
     /// carry it forward so a later cleanup still knows which registry values are ours.
     var nativeProxyOverrides: NativeProxyOverrideOwnership? = nil
+    /// Present only while this app owns the private-server loader override of an isolated
+    /// `ps-starrail` prefix. Wine upgrades carry it forward like the native-proxy record.
+    public var privateServerOverrides: PrivateServerOverrideOwnership? = nil
 
     enum CodingKeys: String, CodingKey {
-        case schemaVersion, game, backend, state, wineBinaryPath, wineBinaryIdentity, createdAt, bundleID, runtimeDigest, provisioningRevision, nativeProxyOverrides
+        case schemaVersion, game, backend, state, wineBinaryPath, wineBinaryIdentity, createdAt, bundleID, runtimeDigest, provisioningRevision, nativeProxyOverrides, privateServerOverrides
     }
 }
 
@@ -306,6 +312,42 @@ struct NativeProxyOverrideOwnership: Codable, Equatable, Sendable {
     }
 }
 
+/// Durable claim on one `StarRail.exe` per-app DLL override in an isolated private-server
+/// prefix. Game, executable and value text are fixed; only the validated DLL stem varies.
+public struct PrivateServerOverrideOwnership: Codable, Equatable, Sendable {
+    public static let game = "ps-starrail"
+    public static let target = "StarRail.exe"
+    public static let overrideText = "native,builtin"
+
+    /// Lowercase ASCII DLL name without `.dll`, used as the registry value name.
+    public let dllStem: String
+    /// The per-app key was absent when ownership was recorded, so it may be removed once provably empty.
+    public let createdAppKey: Bool
+    public let createdOverridesKey: Bool
+
+    public static func normalizedStem(from dllNameOrStem: String) throws -> String {
+        var stem = dllNameOrStem.lowercased()
+        if stem.hasSuffix(".dll") { stem.removeLast(4) }
+        // The original bytes are checked too: lowercasing folds some non-ASCII into ASCII.
+        let allowed = { (byte: UInt8) in
+            (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte)
+                || byte == 46 || byte == 95 || byte == 45
+        }
+        guard dllNameOrStem.utf8.allSatisfy(allowed), (1...64).contains(stem.utf8.count), stem.first != ".",
+              !stem.contains(".."), !stem.hasSuffix(".dll") else {
+            throw LauncherError.io("Private server DLL name is invalid")
+        }
+        return stem
+    }
+
+    public func validate() throws {
+        // The app key can only have been created together with its DllOverrides child.
+        guard try Self.normalizedStem(from: dllStem) == dllStem, !createdAppKey || createdOverridesKey else {
+            throw LauncherError.io("Private server override ownership record is invalid")
+        }
+    }
+}
+
 extension PrefixMarker {
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -322,5 +364,6 @@ extension PrefixMarker {
         runtimeDigest = try container.decodeIfPresent(Digest.self, forKey: .runtimeDigest)
         provisioningRevision = try container.decodeIfPresent(Int.self, forKey: .provisioningRevision)
         nativeProxyOverrides = try container.decodeIfPresent(NativeProxyOverrideOwnership.self, forKey: .nativeProxyOverrides)
+        privateServerOverrides = try container.decodeIfPresent(PrivateServerOverrideOwnership.self, forKey: .privateServerOverrides)
     }
 }

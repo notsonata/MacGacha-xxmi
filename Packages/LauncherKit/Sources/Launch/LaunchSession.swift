@@ -66,6 +66,9 @@ public struct LaunchSession: Codable, Equatable, Sendable {
     /// prefix system32. nil decodes older journals and is never encoded, so
     /// hook-runner and Mods OFF journals keep their existing bytes.
     public var nativeProxy: NativeProxyRecord?
+    /// Additive state of an experimental private server session. nil decodes
+    /// older journals and is never encoded, so official launches keep their bytes.
+    public var privateServer: PrivateServerSessionRecord?
     public let gameExecutable: SafeRelativePath?
     public let createdAt: Date
 
@@ -78,7 +81,8 @@ public struct LaunchSession: Codable, Equatable, Sendable {
         recoveryLocation: LaunchRecoveryLocation? = nil, startupPending: Bool? = nil,
         reachedRunning: Bool? = nil, reachedReady: Bool? = nil, confirmedRunningSeconds: Double? = nil,
         runningSince: Date? = nil, verifiedEndedAt: Date? = nil, playTimeEndRecovered: Bool? = nil, supervisedPlaySeconds: Double? = nil, runningMonotonicSeconds: Double? = nil, lastLifeAt: Date? = nil, lastLifeMonotonicSeconds: Double? = nil, sessionLogEvidenceCaptured: Bool? = nil, sessionLogEvidenceAt: Date? = nil,
-        injection: LaunchInjectionConfiguration? = nil, nativeProxy: NativeProxyRecord? = nil) {
+        injection: LaunchInjectionConfiguration? = nil, nativeProxy: NativeProxyRecord? = nil,
+        privateServer: PrivateServerSessionRecord? = nil) {
         self.sessionID = sessionID; self.game = game; self.installRoot = installRoot; self.installIdentity = installIdentity
         self.prefix = prefix; self.bundleID = bundleID; self.runtimeDigest = runtimeDigest; self.wineBinary = wineBinary
         self.wineserver = wineserver; self.componentIDs = componentIDs; self.recipeVersion = recipeVersion
@@ -99,6 +103,7 @@ public struct LaunchSession: Codable, Equatable, Sendable {
         self.sessionLogEvidenceCaptured = sessionLogEvidenceCaptured; self.sessionLogEvidenceAt = sessionLogEvidenceAt
         self.injection = injection
         self.nativeProxy = nativeProxy
+        self.privateServer = privateServer
     }
 
     func validate() throws {
@@ -139,6 +144,16 @@ public struct LaunchSession: Codable, Equatable, Sendable {
                 injection.sessionDirectory.standardizedFileURL.path == nativeProxy.sessionDirectory.path else {
                 throw LauncherError.journalCorrupt("Invalid native proxy session identity")
             }
+        }
+        if let privateServer {
+            guard PrivateServerSupport.supports(gameID: game) else {
+                throw LauncherError.journalCorrupt("Invalid private server game identity")
+            }
+            // Never the official prefix: patch recovery must not touch it.
+            guard prefix.lastPathComponent.hasPrefix(PrivateServerSupport.prefixGameID(for: game) + "-") else {
+                throw LauncherError.journalCorrupt("Invalid private server prefix")
+            }
+            try privateServer.validate(prefix: prefix, sessionID: sessionID)
         }
         guard recipeVersion > 0, runtimeDigest.algorithm == .sha256, componentIDs.count <= 64,
             Set(componentIDs).count == componentIDs.count, processes.count <= 1024, hides.count <= 256,

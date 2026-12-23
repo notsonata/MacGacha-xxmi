@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import AppKit
+import Launch
 import ModSupport
 import SwiftUI
 import UniformTypeIdentifiers
@@ -43,6 +44,8 @@ struct XXMIPanel: View {
     @AppStorage("xxmiModSortOrder") private var sortOrder: ModSortOrder = .nameAscending
     @State private var pendingRemoval: ManagedMod?
     @State private var confirmingRisk = false
+    @State private var confirmingPrivateServerRisk = false
+    @State private var dispatchURLDraft = ""
     @State private var isDropTargeted = false
 
     private var game: LauncherGame {
@@ -66,6 +69,12 @@ struct XXMIPanel: View {
             guard AppModel.supportsModSupport(gameID: gameID) else { return }
             await model.refreshModSupport(gameID: gameID)
         }
+        .task {
+            guard AppModel.supportsPrivateServer(gameID: gameID) else { return }
+            await model.refreshPrivateServerSettings(gameID: gameID)
+            dispatchURLDraft = savedDispatchURL
+        }
+        .onChange(of: savedDispatchURL) { _, url in dispatchURLDraft = url }
         .task(id: model.launchState(for: gameID)) {
             await model.refreshModLiveApplyEligibility(gameID: gameID)
         }
@@ -76,6 +85,14 @@ struct XXMIPanel: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Mods inject code into the game. HoYoverse may treat this as cheating and permanently ban the account. Enable only if you accept that risk.")
+        }
+        .confirmationDialog("Enable experimental private server?", isPresented: $confirmingPrivateServerRisk) {
+            Button("Enable Private Server", role: .destructive) {
+                model.setPrivateServerEnabled(true, acknowledgingRisk: true, gameID: gameID)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Private servers are experimental and break HoYoverse's terms. The game launches in an isolated Wine prefix, and its connections to official hosts through the session proxy are redirected or refused. Never use real HoYoverse account credentials with a private server.")
         }
         .sheet(item: $pendingRemoval) { mod in
             RemoveModSheet(mod: mod) { deletingFiles in
@@ -91,7 +108,7 @@ struct XXMIPanel: View {
                 ProgressView("Checking XXMI…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if case .failed(let message) = model.modSupportViewState(for: gameID),
-                model.modSupportSnapshot(for: gameID) == nil {
+                model.modSupportSnapshot(for: gameID) == nil, !AppModel.supportsPrivateServer(gameID: gameID) {
                 ContentUnavailableView {
                     Label("XXMI could not be checked", systemImage: "exclamationmark.triangle")
                 } description: {
@@ -101,13 +118,22 @@ struct XXMIPanel: View {
                 }
             } else {
                 Form {
-                    packageSection
-                    injectionSection
-                    if model.canApplyModsToRunningGame(gameID: gameID) {
-                        runningGameSection
+                    if case .failed(let message) = model.modSupportViewState(for: gameID),
+                        model.modSupportSnapshot(for: gameID) == nil {
+                        unavailableModsSection(message)
+                        privateServerSection
+                    } else {
+                        packageSection
+                        injectionSection
+                        if model.canApplyModsToRunningGame(gameID: gameID) {
+                            runningGameSection
+                        }
+                        if AppModel.supportsPrivateServer(gameID: gameID) {
+                            privateServerSection
+                        }
+                        folderSection
+                        modsSection
                     }
-                    folderSection
-                    modsSection
                 }
                 .formStyle(.grouped)
             }
@@ -246,6 +272,98 @@ struct XXMIPanel: View {
         }
     }
 
+    // MARK: - Private server
+
+    private func unavailableModsSection(_ message: String) -> some View {
+        Section {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Try Again") { Task { await model.refreshModSupport(gameID: gameID) } }
+        } header: {
+            Text("XXMI could not be checked")
+        }
+    }
+
+    private var savedDispatchURL: String { model.privateServerSettings(for: gameID).dispatchURL }
+
+    private var privateServerSection: some View {
+        let settings = model.privateServerSettings(for: gameID)
+        let busy = model.isPrivateServerBusy(for: gameID)
+        return Section {
+            Toggle("Launch with private server", isOn: privateServerBinding)
+                .disabled(busy)
+            if let error = model.privateServerError(for: gameID) {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if model.isPrivateServerSettingsCorrupt(for: gameID) {
+                Button("Reset Private Server Settings", role: .destructive) {
+                    model.resetPrivateServerSettings(gameID: gameID)
+                }
+                .disabled(busy)
+            }
+            if settings.enabled, settings.patchDLLPath == nil {
+                Label("No client patch DLL is selected. Current Honkai: Star Rail builds require a compatible patch DLL to replace the login RSA key.",
+                    systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if model.privateServerNeedsRiskAcknowledgment(for: gameID) {
+                Text("Turning private server mode on asks for a risk acknowledgment first. Private server mode is off until you enable it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                TextField("Dispatch URL", text: $dispatchURLDraft)
+                    .onSubmit { applyDispatchURL(dispatchURLDraft) }
+                Button("Apply") { applyDispatchURL(dispatchURLDraft) }
+                    .disabled(busy || dispatchURLDraft == savedDispatchURL)
+                if savedDispatchURL != PrivateServerSupport.defaultDispatchURL {
+                    Button("Reset") { applyDispatchURL(PrivateServerSupport.defaultDispatchURL) }
+                        .disabled(busy)
+                }
+            }
+            privateServerPathRow("Local Server Folder", path: settings.serverDirectoryPath, placeholder: "Not set",
+                busy: busy, choose: chooseServerFolder,
+                clear: { model.setPrivateServerServerDirectory(nil, gameID: gameID) })
+            privateServerPathRow("Client Patch DLL", path: settings.patchDLLPath, placeholder: "Not set",
+                busy: busy, choose: choosePatchDLL,
+                clear: { model.setPrivateServerPatchDLL(nil, gameID: gameID) })
+            privateServerPathRow("Game Folder Override", path: settings.customGameDirectoryPath, placeholder: "Use installed game",
+                busy: busy, choose: chooseGameFolderOverride,
+                clear: { model.setPrivateServerCustomGameDirectory(nil, gameID: gameID) })
+        } header: {
+            Text("Private Server (Experimental)")
+        } footer: {
+            Text("Uses an isolated Wine prefix. Connections the game makes through the session proxy to official Star Rail and HoYoverse domains go to the dispatch address or are refused; asset downloads from autopatchos.starrails.com and autopatchcn.bhsr.com pass through. Leave Local Server Folder empty to connect to an already-running local or remote server. Changes apply to the next launch. Never enter real HoYoverse account credentials.")
+        }
+    }
+
+    private func privateServerPathRow(_ title: LocalizedStringKey, path: String?, placeholder: LocalizedStringKey,
+        busy: Bool, choose: @escaping () -> Void, clear: @escaping () -> Void) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 8) {
+                Group {
+                    if let path { Text(path) } else { Text(placeholder).foregroundStyle(.secondary) }
+                }
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                Button("Choose…", action: choose)
+                    .disabled(busy)
+                    .accessibilityHint(Text(title))
+                if path != nil {
+                    Button("Clear", action: clear)
+                        .disabled(busy)
+                        .accessibilityHint(Text(title))
+                }
+            }
+        }
+    }
+
     // MARK: - Folder
 
     private var folderSection: some View {
@@ -369,6 +487,30 @@ struct XXMIPanel: View {
         )
     }
 
+    private var privateServerBinding: Binding<Bool> {
+        Binding(
+            get: { model.privateServerEnabled(for: gameID) },
+            set: { enabled in
+                guard !model.isPrivateServerBusy(for: gameID) else { return }
+                if enabled, model.privateServerNeedsRiskAcknowledgment(for: gameID) {
+                    confirmingPrivateServerRisk = true
+                } else {
+                    model.setPrivateServerEnabled(enabled, acknowledgingRisk: false, gameID: gameID)
+                }
+            }
+        )
+    }
+
+    /// Shows the normalized address once saved; a rejected one stays in the field.
+    private func applyDispatchURL(_ url: String) {
+        guard !model.isPrivateServerBusy(for: gameID) else { return }
+        model.setPrivateServerDispatchURL(url, gameID: gameID)
+        Task {
+            _ = try? await model.flushPrivateServerSettings(for: gameID)
+            if model.privateServerError(for: gameID) == nil { dispatchURLDraft = savedDispatchURL }
+        }
+    }
+
     private func activityLabel(_ activity: ModSupportActivity) -> String {
         switch activity {
         case .installing: String(localized: "Installing XXMI…")
@@ -410,6 +552,35 @@ struct XXMIPanel: View {
             let destination = parent.appendingPathComponent(folderName, isDirectory: true)
             model.moveModSupportDirectory(to: destination, gameID: gameID)
         }
+    }
+
+    private func chooseServerFolder() {
+        if let url = choosePrivateServerItem(directory: true) {
+            model.setPrivateServerServerDirectory(url, gameID: gameID)
+        }
+    }
+
+    private func choosePatchDLL() {
+        if let url = choosePrivateServerItem(directory: false) {
+            model.setPrivateServerPatchDLL(url, gameID: gameID)
+        }
+    }
+
+    private func chooseGameFolderOverride() {
+        if let url = choosePrivateServerItem(directory: true) {
+            model.setPrivateServerCustomGameDirectory(url, gameID: gameID)
+        }
+    }
+
+    /// A directory, or a DLL file.
+    private func choosePrivateServerItem(directory: Bool) -> URL? {
+        let panel = NSOpenPanel()
+        panel.prompt = String(localized: "Choose")
+        panel.canChooseFiles = !directory
+        panel.canChooseDirectories = directory
+        panel.allowsMultipleSelection = false
+        if !directory { panel.allowedContentTypes = [UTType(filenameExtension: "dll")].compactMap { $0 } }
+        return panel.runModal() == .OK ? panel.url : nil
     }
 
     private func choosePackage() {

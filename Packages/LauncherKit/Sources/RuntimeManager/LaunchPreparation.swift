@@ -626,7 +626,7 @@ extension LaunchPreparation {
     private static func decodeListing(_ result: ProcessResult, key: String) throws -> RegistryKeyListing {
         guard result.stdout.count <= 65_536, let text = String(data: result.stdout, encoding: .utf8),
               let listing = parseKeyListing(text, expectedKey: key) else {
-            throw LauncherError.io("Native proxy override registry query was unreadable")
+            throw LauncherError.io("DLL override registry query was unreadable")
         }
         return listing
     }
@@ -638,14 +638,14 @@ extension LaunchPreparation {
             timeout: .seconds(10), timeoutWait: timeoutWait)
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         guard result.exitCode == 0 else {
-            if Self.isMissingDiagnostic(result) { throw LauncherError.io("Native proxy override registry key vanished during query") }
+            if Self.isMissingDiagnostic(result) { throw LauncherError.io("DLL override registry key vanished during query") }
             throw LauncherError.processFailed(executable: binary.path, exitCode: result.exitCode,
                 stderrTail: String(decoding: result.stderr.suffix(4096), as: UTF8.self))
         }
         let listing = try Self.decodeListing(result, key: key)
         guard listing.subkeyCount == 0, listing.values.count == 1, let unset = listing.values.first,
               unset.name == "(Default)", unset.type == "REG_SZ", unset.data == "(value not set)" else {
-            throw LauncherError.io("Native proxy override registry query was unreadable")
+            throw LauncherError.io("DLL override registry query was unreadable")
         }
     }
 
@@ -712,6 +712,143 @@ extension LaunchPreparation {
         else { type = rest; data = "" }
         guard type.count > 4, type.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber || $0 == "_") }) else { return nil }
         return RegistryValue(name: String(name), type: String(type), data: String(data))
+    }
+}
+
+// MARK: - Private server per-app DLL override
+
+/// Owns at most one `HKCU\Software\Wine\AppDefaults\StarRail.exe\DllOverrides` value in an
+/// isolated `ps-starrail` prefix. The pinned D3DMetal wrapper removes `WINEDLLOVERRIDES`, so the
+/// policy has to live in the prefix registry. The live `starrail` prefix is always refused.
+extension LaunchPreparation {
+    private static let privateServerAppKey = "HKCU\\Software\\Wine\\AppDefaults\\" + PrivateServerOverrideOwnership.target
+    private static let privateServerOverridesKey = privateServerAppKey + "\\DllOverrides"
+
+    /// `dllStem` nil removes the owned value. A different stem replaces it.
+    @discardableResult public func reconcilePrivateServerOverrides(prefix: URL, wineBinary: URL,
+        dllStem: String?) async throws -> NativeProxyOverrideOutcome {
+        do {
+            let stem = try dllStem.map { try PrivateServerOverrideOwnership.normalizedStem(from: $0) }
+            return try await BlockingIO.run { try await reconcilePrivateServerOnIO(prefix: prefix, wineBinary: wineBinary, stem: stem) }
+        } catch {
+            if Task.isCancelled || error is CancellationError { throw LauncherError.cancelled }
+            throw error
+        }
+    }
+
+    private func reconcilePrivateServerOnIO(prefix: URL, wineBinary: URL, stem: String?) async throws -> NativeProxyOverrideOutcome {
+        let fs = try ContainedFileSystem(root: paths.root, fileOps: fileOps)
+        let path = try RuntimeJSONFile.relativePath(prefix, root: paths.root)
+        guard path.components.count == 2, path.components.first == "Prefixes" else { throw LauncherError.unsafePath(prefix.path) }
+        _ = try SafeIdentifier(path.components[1])
+        _ = try fs.directoryURL(at: path)
+        let lock = try await PrefixManager.acquireLock(fs: fs, prefix: path)
+        defer { withExtendedLifetime(lock) {} }
+        let markerPath = try SafeRelativePath("\(path)/.macgacha-prefix.json")
+        let pendingPath = try SafeRelativePath("\(path)/.macgacha-prefix.pending")
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        var marker = try decoder.decode(PrefixMarker.self, from: fs.readFile(at: markerPath, maxBytes: PrefixManager.markerLimit))
+        var outcome = NativeProxyOverrideOutcome(action: .unchanged, residualKeys: [])
+        // Without ownership there is nothing of ours to remove and OFF must stay inert.
+        if stem == nil && marker.privateServerOverrides == nil { return outcome }
+        guard marker.game == PrivateServerOverrideOwnership.game,
+              path.components[1] == "\(PrivateServerOverrideOwnership.game)-\(marker.backend)" else {
+            throw LauncherError.io("Private server overrides require an isolated private server prefix")
+        }
+        try marker.privateServerOverrides?.validate()
+        let binary = wineBinary.standardizedFileURL
+        let sourceRoot = binary.deletingLastPathComponent()
+        let sourceFS = try ContainedFileSystem(root: sourceRoot)
+        let sourcePath = try RuntimeJSONFile.relativePath(binary, root: sourceRoot)
+        let binaryIdentity = try fingerprint(sourceFS, at: sourcePath).digest
+        guard marker.schemaVersion == PrefixMarker.schema, marker.state == .ready,
+              marker.createdAt.timeIntervalSince1970.isFinite, marker.wineBinaryPath == binary.path,
+              marker.wineBinaryIdentity == binaryIdentity else {
+            throw LauncherError.io("Private server overrides require a ready prefix for this Wine binary")
+        }
+        guard let prefixFS = try fs.pinDirectoryIfPresent(at: path) else { throw LauncherError.io("Prefix is missing") }
+        try PrefixShellFolders.validate(in: prefixFS)
+        try PrefixShellFolders.requireIdle(prefix: prefix, prefixFS: prefixFS, wineBinary: binary, runtimeRoot: paths.runtimes, inspector: inspector, serverProbe: serverProbe)
+        let environment = PrefixManager.preparationEnvironment(prefix: prefix)
+        let key = Self.privateServerOverridesKey
+        let before = try await queryRegistryKey(key, binary: binary, environment: environment)
+
+        guard let stem else {
+            guard let owned = marker.privateServerOverrides else { return outcome }
+            try await deleteOwnedPrivateServerValue(owned.dllStem, in: before.listing, binary: binary, environment: environment)
+            var residue: [String] = []
+            var overridesGone = false
+            if owned.createdOverridesKey {
+                overridesGone = try await removeKeyIfEmpty(key, binary: binary, environment: environment)
+                if !overridesGone { residue.append(key) }
+            }
+            if owned.createdAppKey {
+                let appGone = overridesGone
+                    ? try await removeKeyIfEmpty(Self.privateServerAppKey, binary: binary, environment: environment) : false
+                if !appGone { residue.append(Self.privateServerAppKey) }
+            }
+            try await persistRegistry(binary: binary, environment: environment, fs: fs, path: path, prefix: prefix, prefixFS: prefixFS, markerPath: markerPath)
+            marker.privateServerOverrides = nil
+            try PrefixManager.writeMarker(marker, fs: fs, to: markerPath, pending: pendingPath)
+            return NativeProxyOverrideOutcome(action: .removed, residualKeys: residue)
+        }
+
+        var current = Self.registryValue(stem, in: before.listing)
+        if let owned = marker.privateServerOverrides, owned.dllStem == stem {
+            if let current, !Self.isPrivateServerOverride(current) {
+                throw LauncherError.io("Private server override conflict: an owned DLL override was changed")
+            }
+        } else {
+            // A value we do not own is never adopted, even when its text matches.
+            guard current == nil else {
+                throw LauncherError.io("Private server override conflict: a DLL override already exists and is not owned by this app")
+            }
+            var record: PrivateServerOverrideOwnership
+            if let owned = marker.privateServerOverrides {
+                try await deleteOwnedPrivateServerValue(owned.dllStem, in: before.listing, binary: binary, environment: environment)
+                // The old value must be durably gone before its ownership is replaced.
+                try await persistRegistry(binary: binary, environment: environment, fs: fs, path: path, prefix: prefix, prefixFS: prefixFS, markerPath: markerPath)
+                record = PrivateServerOverrideOwnership(dllStem: stem, createdAppKey: owned.createdAppKey,
+                    createdOverridesKey: owned.createdOverridesKey)
+            } else {
+                let appKeyMissing = before.listing == nil
+                    ? try await queryRegistryKey(Self.privateServerAppKey, binary: binary, environment: environment).listing == nil : false
+                record = PrivateServerOverrideOwnership(dllStem: stem, createdAppKey: appKeyMissing,
+                    createdOverridesKey: before.listing == nil)
+            }
+            // Ownership is durable before any reg add, so an interruption stays cleanable.
+            marker.privateServerOverrides = record
+            try PrefixManager.writeMarker(marker, fs: fs, to: markerPath, pending: pendingPath)
+            current = nil
+        }
+        if current == nil {
+            try await runRegistry(binary, ["reg", "add", key, "/v", stem, "/t", "REG_SZ", "/d", PrivateServerOverrideOwnership.overrideText, "/f"], environment)
+            let after = try await queryRegistryKey(key, binary: binary, environment: environment)
+            guard let stored = Self.registryValue(stem, in: after.listing), Self.isPrivateServerOverride(stored) else {
+                throw LauncherError.io("Private server override value was not stored")
+            }
+            outcome = NativeProxyOverrideOutcome(action: .applied, residualKeys: [])
+        }
+        try await persistRegistry(binary: binary, environment: environment, fs: fs, path: path, prefix: prefix, prefixFS: prefixFS, markerPath: markerPath)
+        return outcome
+    }
+
+    /// An absent value is already clean. A changed one belongs to someone else and is kept.
+    private func deleteOwnedPrivateServerValue(_ stem: String, in listing: RegistryKeyListing?, binary: URL,
+        environment: [String: String]) async throws {
+        guard let value = Self.registryValue(stem, in: listing) else { return }
+        guard Self.isPrivateServerOverride(value) else {
+            throw LauncherError.io("Private server override conflict: an owned DLL override was changed")
+        }
+        try await runRegistry(binary, ["reg", "delete", Self.privateServerOverridesKey, "/v", stem, "/f"], environment, allowMissingValue: true)
+    }
+
+    private static func registryValue(_ name: String, in listing: RegistryKeyListing?) -> RegistryValue? {
+        listing?.values.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    private static func isPrivateServerOverride(_ value: RegistryValue) -> Bool {
+        value.type == "REG_SZ" && value.data == PrivateServerOverrideOwnership.overrideText
     }
 }
 

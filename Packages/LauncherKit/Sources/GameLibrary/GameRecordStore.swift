@@ -39,6 +39,28 @@ public actor GameRecordStore {
         } catch { withExtendedLifetime(lease) {}; throw error }
     }
 
+    /// Folders other editions' outstanding launches and moves use; see
+    /// `LaunchMutationBarrier.activeLaunchLocations` and `activeMoveLocations`.
+    /// Check under the location claim lock.
+    package nonisolated func activeLocations(excluding game: String) throws -> [URL] {
+        try LaunchMutationBarrier.activeLaunchLocations(gamesDirectory: directory, excluding: game)
+            + LaunchMutationBarrier.activeMoveLocations(gamesDirectory: directory, excluding: game)
+    }
+
+    /// Checks `folder` against every other edition's record and outstanding
+    /// launch and move folders, all read in this one step on the store's I/O
+    /// queue. Call under the location claim lock, so a move that switches its
+    /// record and retires its journal is seen through one or the other.
+    package func checkLocation(_ folder: URL, excluding game: String, reserved: [URL]) throws {
+        let others = try records().filter { $0.key != game }.map(\.value)
+        try GameRecordRules.checkLocation(folder, others: others, reserved: reserved + activeLocations(excluding: game))
+    }
+
+    /// See `LaunchMutationBarrier.acquireLocationClaimLock`. Blocks briefly: BlockingIO only.
+    package nonisolated func acquireLocationClaimLock() throws -> InstallLock {
+        try LaunchMutationBarrier.acquireLocationClaimLock(gamesDirectory: directory, fileOps: fileOps)
+    }
+
     package func waitForPipelineDrain() async throws {
         try await GameOperationLease.waitForPipelineDrain(fs: writableFilesystem())
     }
@@ -383,6 +405,27 @@ package final class GameOperationLease: PipelineDrainOwner {
         Self.registry.withLock { state in
             state.drains.removeValue(forKey: key); state.active.remove(key)
         }
+    }
+}
+
+extension LaunchMutationBarrier {
+    /// The leaf lock every claim of a new installation folder holds from its
+    /// final overlap check (records, outstanding launches and moves) until the
+    /// claim is durable: an install/adopt record, a launch journal naming a
+    /// custom folder, or a move journal naming its destination. It is always
+    /// taken last and never held while taking another lock, or across a
+    /// download, copy or game session, so it cannot deadlock with the session
+    /// lock or the game operation lease. Waits briefly for another claim to
+    /// finish, so call it only on BlockingIO.
+    public static func acquireLocationClaimLock(paths: AppPaths, fileOps: any FileOps = SystemFileOps()) throws -> InstallLock {
+        try acquireLocationClaimLock(gamesDirectory: paths.games, fileOps: fileOps)
+    }
+
+    public static func acquireLocationClaimLock(gamesDirectory: URL, fileOps: any FileOps = SystemFileOps()) throws -> InstallLock {
+        do {
+            return try InstallLock(fs: ContainedFileSystem(root: gamesDirectory, fileOps: fileOps),
+                path: SafeRelativePath(".location-claim.lock"), retries: InstallLock.shortWaitRetries)
+        } catch LauncherError.busy(_) { throw LauncherError.busy("another game folder is being claimed") }
     }
 }
 

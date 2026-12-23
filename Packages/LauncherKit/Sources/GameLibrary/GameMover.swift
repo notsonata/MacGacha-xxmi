@@ -20,7 +20,7 @@ public struct GameMover: Sendable {
     private let log: EventLog?
     private let sameVolume: @Sendable (FileSystemIdentity, FileSystemIdentity) -> Bool
     private let checkpoint: @Sendable (GameMoveCheckpoint) async throws -> Void
-    private static let journalName = "move-journal.json"
+    fileprivate static let journalName = "move-journal.json"
 
     public init(paths: AppPaths, store: GameRecordStore, disk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
         fileOps: any FileOps = SystemFileOps(), locationProbe: any GameLocationProbing = SystemGameLocationProbe(),
@@ -44,8 +44,10 @@ public struct GameMover: Sendable {
             }
             let record = try await requireMovable(game.id)
             let destination = folder.appendingPathComponent(game.defaultInstallDirectoryName, isDirectory: true)
-            let records = try await store.records()
-            try GameRecordRules.checkLocation(destination, others: Array(records.values), reserved: [paths.root, paths.runtimes])
+            let reservedRoots = [paths.root, paths.runtimes]
+            // Other editions' outstanding launches and moves may use folders no record names.
+            try GameRecordRules.checkLocation(destination, others: Array(try await store.records().values),
+                reserved: reservedRoots + store.activeLocations(excluding: game.id))
             try requireVolumes(record.installPath, destination)
             let source = try sourceFS(record)
             let parent = try ContainedFileSystem(root: folder, fileOps: fileOps).pinRoot()
@@ -79,7 +81,15 @@ public struct GameMover: Sendable {
                 let required = bytes + margin, available = try parent.availableBytes(using: disk)
                 guard available >= required else { throw LauncherError.insufficientSpace(required: required, available: available) }
             }
-            try await save(journal, game: game.id)
+            // The final check and the journal that claims the destination are one
+            // step under the leaf location claim lock, released before any copy.
+            do {
+                let claim = try store.acquireLocationClaimLock()
+                defer { claim.release() }
+                try GameRecordRules.checkLocation(destination, others: Array(try await store.records().values),
+                    reserved: reservedRoots + store.activeLocations(excluding: game.id))
+                try await save(journal, game: game.id)
+            }
             log?.post(.info, "game", "Move started", metadata: ["game": game.id])
             do {
                 try await checkpoint(.planned)
@@ -136,7 +146,13 @@ public struct GameMover: Sendable {
                 var moved = record
                 moved.installPath = destination
                 moved.installIdentity = journal.destinationIdentity!
-                try await store.save(moved, for: game.id)
+                // Under the claim lock, so a final overlap check sees this move
+                // through its journal or through this record, never neither.
+                do {
+                    let claim = try store.acquireLocationClaimLock()
+                    defer { claim.release() }
+                    try await store.save(moved, for: game.id)
+                }
                 // Once switched, cancellation must not interrupt cleanup or release ownership.
                 let committed = journal, proof = verified
                 try await Task.detached {
@@ -509,6 +525,33 @@ private extension GameMover {
         var result = try PreDownloadState(plan: rebound)
         result.verified = state.verified; result.completed = state.completed; result.withdrawn = state.withdrawn
         try PreDownloadStore(fs: fs).save(result)
+    }
+}
+
+extension LaunchMutationBarrier {
+    /// Every folder another edition's outstanding move journal names: the
+    /// original installation, the destination and the destination's staging
+    /// sibling. Until recovery finishes, any of them may hold that game's files.
+    /// The journal must decode and validate exactly as move recovery requires;
+    /// any unreadable, linked, partial or corrupt journal fails closed.
+    /// Synchronous filesystem I/O: BlockingIO only.
+    public static func activeMoveLocations(paths: AppPaths, excluding game: String? = nil) throws -> [URL] {
+        try activeMoveLocations(gamesDirectory: paths.games, excluding: game)
+    }
+
+    public static func activeMoveLocations(gamesDirectory: URL, excluding game: String? = nil) throws -> [URL] {
+        let failure = "Move recovery is required"
+        return try scanJournals(gamesDirectory: gamesDirectory, excluding: game, named: GameMover.journalName,
+            maxBytes: 65536, failure: failure) { name, data in
+            let journal = try JSONDecoder().decode(MoveJournal.self, from: data)
+            try journal.validate(game: name)
+            let source = journal.original.installPath, destination = journal.destination
+            guard [source, destination].allSatisfy({ $0.isFileURL && $0.path.hasPrefix("/") && !$0.path.utf8.contains(0) }),
+                destination.lastPathComponent != ".." else { throw LauncherError.busy(failure) }
+            let staging = destination.deletingLastPathComponent()
+                .appendingPathComponent(".macgacha-moving-\(name)", isDirectory: true)
+            return [source.standardizedFileURL, destination.standardizedFileURL, staging.standardizedFileURL]
+        }
     }
 }
 

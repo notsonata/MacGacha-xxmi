@@ -14,14 +14,21 @@ public struct LaunchIssueContext: Sendable {
     public let gameVersion: String?
     public let previous: LaunchConfiguration?
     public let problem: Problem?
+    /// Fork modes of the reported attempt; nil uses the configuration's own.
+    public let modes: LaunchModes?
+    /// Private server settings stopped Play, so whether the mode was on is unknown.
+    public let privateServerBlocked: Bool
 
     public init(game: GameDefinition, configuration: LaunchConfiguration?, gameVersion: String? = nil,
-        previous: LaunchConfiguration? = nil, problem: Problem? = nil) {
+        previous: LaunchConfiguration? = nil, problem: Problem? = nil, modes: LaunchModes? = nil,
+        privateServerBlocked: Bool = false) {
         self.game = game
         self.configuration = configuration
         self.gameVersion = gameVersion
         self.previous = previous
         self.problem = problem
+        self.modes = modes ?? configuration?.modes
+        self.privateServerBlocked = privateServerBlocked
     }
 }
 
@@ -82,11 +89,11 @@ public struct LaunchIssueDraft: Sendable {
             choices.append(Field(id: "area", label: "Where does it happen?", value: problem.area))
             add("what", "What happened?", problem.summary)
         }
-        if let configuration {
-            var lines = [Self.settings(configuration)]
-            let modes = Self.modes(configuration.modes)
-            if !modes.isEmpty { lines.append("XXMI fork — " + modes.joined(separator: ", ") + ".") }
-            concernsFork = configuration.modes?.mods == true
+        concernsFork = context.modes?.mods == true || context.modes?.privateServer == true || context.privateServerBlocked
+        let modes = context.privateServerBlocked ? ["private server settings blocked the launch"] : Self.modes(context.modes)
+        var lines = configuration.map { [Self.settings($0)] } ?? []
+        if !modes.isEmpty { lines.append("XXMI fork — " + modes.joined(separator: ", ") + ".") }
+        if configuration != nil {
             if let previous = context.previous {
                 let facts = [Self.version(previous.gameBuild).map { "game \($0)" },
                     Self.os(previous.environment).map { "macOS \($0)" },
@@ -94,8 +101,8 @@ public struct LaunchIssueDraft: Sendable {
                     Self.backend(previous), Self.wine(previous)].compactMap { $0 }
                 lines.append("Last successful launch — " + facts.joined(separator: ", ") + ".")
             }
-            add("settings", "Settings you changed", lines.joined(separator: "\n"))
         }
+        add("settings", "Settings you changed", lines.joined(separator: "\n"))
     }
 
     private mutating func add(_ id: String, _ label: String, _ value: String?) {
@@ -182,9 +189,11 @@ public struct LaunchIssueDraft: Sendable {
         return nil
     }
 
-    /// On or off only: never a mod name or a path.
+    /// On or off only: never a mod name, an address or a path.
     private static func modes(_ modes: LaunchModes?) -> [String] {
-        [modes?.mods.map { $0 ? "mods on" : "mods off" }].compactMap { $0 }
+        guard let modes else { return [] }
+        return [modes.mods.map { $0 ? "mods on" : "mods off" },
+            modes.privateServer ? "private server on" : "private server off"].compactMap { $0 }
     }
 
     private static func settings(_ configuration: LaunchConfiguration) -> String {

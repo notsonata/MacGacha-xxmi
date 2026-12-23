@@ -16,6 +16,9 @@ protocol LaunchServices: Sendable {
     func startupReattachment() async throws -> LaunchStartupResult
     func reattach() async throws -> [String: LaunchSession]
     func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice) async throws -> AsyncStream<LaunchEvent>
+    /// `privateServerSettings` is the snapshot Play committed; the core launches
+    /// from it instead of reading the file again.
+    func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice, privateServerSettings: PrivateServerSettings?) async throws -> AsyncStream<LaunchEvent>
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent>
     func launchHistory() async throws -> LaunchHistorySnapshot
     func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws
@@ -32,6 +35,9 @@ protocol LaunchServices: Sendable {
 }
 
 extension LaunchServices {
+    func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice, privateServerSettings: PrivateServerSettings?) async throws -> AsyncStream<LaunchEvent> {
+        try await launch(game: game, record: record, profile: profile)
+    }
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent> { throw LaunchConfigurationError.previousUnavailable }
     func launchHistory() async throws -> LaunchHistorySnapshot { LaunchHistorySnapshot() }
     func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws {
@@ -103,8 +109,12 @@ actor LiveLaunchServices: LaunchServices, GameOperationGuard {
         try await manager().recoverIfNeeded(game: game)
     }
     func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice) async throws -> AsyncStream<LaunchEvent> {
+        try await launch(game: game, record: record, profile: profile, privateServerSettings: nil)
+    }
+    func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice, privateServerSettings: PrivateServerSettings?) async throws -> AsyncStream<LaunchEvent> {
         _ = try await reattach()
-        return await (try manager()).launch(game: game, installRoot: record.installPath, gameBuild: record.installed?.tag ?? "unknown", gameBuildID: record.installed?.buildID, profile: profile)
+        return await (try manager()).launch(game: game, installRoot: record.installPath, gameBuild: record.installed?.tag ?? "unknown",
+            gameBuildID: record.installed?.buildID, profile: profile, privateServerSettings: privateServerSettings)
     }
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent> {
         _ = try await reattach()

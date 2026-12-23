@@ -215,6 +215,25 @@ final class AppModel {
     /// player to reload mods in game.
     var modLiveApplyPrompts: Set<String> = []
     @ObservationIgnored var modSupportTasks: [String: Task<Void, Never>] = [:]
+    /// Last durably saved private server settings; a failed save leaves them as they were.
+    var privateServerSettings: [String: PrivateServerSettings] = [:]
+    var privateServerErrors: [String: String] = [:]
+    var privateServerBusy: Set<String> = []
+    /// Settings whose last save failed for a reason other than rejected input.
+    /// Only a later successful save of the same field, or a reset, clears one,
+    /// so an unrelated edit can't hide a failed toggle. Play refuses to launch
+    /// while any is set.
+    var privateServerFailedFields: [String: Set<PrivateServerSettingField>] = [:]
+    /// settings.json could not be read; only a reset recovers it.
+    var privateServerSettingsCorrupt: Set<String> = []
+    @ObservationIgnored let privateServerStore: PrivateServerSettingsStore
+    /// The newest queued save per game, and a revision that retires older reads.
+    @ObservationIgnored var privateServerTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var privateServerRevisions: [String: UUID] = [:]
+    /// Test seam: runs once, after Play's final settings flush captures the
+    /// revision and before it reads settings.json, so a test can queue an edit
+    /// during that read.
+    @ObservationIgnored var beforePrivateServerFlushLoad: (@MainActor () async -> Void)?
     // Observed: the setup sheet can open before startup loads it and must refresh when it arrives.
     var manifest: RuntimeManifest?
     var runtimeCatalog: RuntimeCatalogSnapshot?
@@ -446,6 +465,7 @@ final class AppModel {
         launchServices: any LaunchServices = PreviewLaunchServices(),
         modSupportStore: ModSupportStore? = nil,
         modSupportStores: [String: ModSupportStore]? = nil,
+        privateServerStore: PrivateServerSettingsStore? = nil,
         launchPreferences: (any LaunchPreferencesPersistence)? = nil,
         wishHistoryExporter: any WishHistoryExporting = WishHistoryExporter(),
         launchWindows: LaunchWindowCoordinator = LaunchWindowCoordinator(),
@@ -507,6 +527,7 @@ final class AppModel {
             ModSupportProfile.starRail.gameID: starRailStore,
             ModSupportProfile.zzz.gameID: ModSupportStore(paths: paths, profile: .zzz),
         ]
+        self.privateServerStore = privateServerStore ?? PrivateServerSettingsStore(paths: paths)
         self.services = services ?? LiveRuntimeServices(paths: paths)
         self.moveDestinationProbe = moveDestinationProbe
         self.home = home
@@ -729,6 +750,7 @@ final class AppModel {
         updateQueueTimer?.cancel(); updateQueueTask?.cancel()
         gameTask?.cancel(); gameStartupTask?.cancel(); gameActivationTask?.cancel()
         for task in modSupportTasks.values { task.cancel() }
+        for task in privateServerTasks.values { task.cancel() }
     }
 
     func start() async {

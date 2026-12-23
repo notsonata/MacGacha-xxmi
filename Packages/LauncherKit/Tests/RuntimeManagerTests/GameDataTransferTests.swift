@@ -21,6 +21,9 @@ import Testing
         ("petit-planet-other", "petit-planet", false),
         ("petit-planet-d3dmetallic", "petit-planet", false),
         ("petit-planet-dxmtish-x", "petit-planet", false),
+        // Private server prefixes are never a source for the official ones.
+        ("ps-starrail-d3dmetal-wine11.20-gptk4.0b3", "starrail", false),
+        ("ps-starrail-dxmt", "starrail", false),
     ])
     func sourceNamesExcludeOtherEditions(name: String, gameID: String, expected: Bool) {
         #expect(GameDataTransfer.isSourcePrefixName(name, gameID: gameID) == expected)

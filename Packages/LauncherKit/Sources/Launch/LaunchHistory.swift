@@ -4,15 +4,30 @@ import Foundation
 import LauncherCore
 import RuntimeManager
 
-/// Local launch evidence, never inferred from log text or exported in diagnostics.
-/// Fork launch modes, for bug reports only. Nil means the attempt never got far
-/// enough to know. Never compared as a changed setting and never restored by a retry.
+/// Fork launch modes, for bug reports only. Never compared as a changed setting
+/// and never restored by a retry.
 public struct LaunchModes: Codable, Equatable, Sendable {
+    /// Nil when the attempt never got far enough to know.
     public var mods: Bool?
+    /// Encoded only when on, so official journals never mention it.
+    public var privateServer: Bool
 
-    public init(mods: Bool? = nil) { self.mods = mods }
+    public init(mods: Bool? = nil, privateServer: Bool = false) { self.mods = mods; self.privateServer = privateServer }
+
+    private enum CodingKeys: String, CodingKey { case mods, privateServer }
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        mods = try container.decodeIfPresent(Bool.self, forKey: .mods)
+        privateServer = try container.decodeIfPresent(Bool.self, forKey: .privateServer) ?? false
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(mods, forKey: .mods)
+        if privateServer { try container.encode(true, forKey: .privateServer) }
+    }
 }
 
+/// Local launch evidence, never inferred from log text or exported in diagnostics.
 public struct LaunchConfiguration: Codable, Equatable, Sendable {
     public let gameBuild: String
     public let gameBuildID: String?
@@ -108,6 +123,8 @@ public struct LaunchDiagnosis: Sendable, Equatable {
     /// The failed attempt requested mod injection (prepared, or failed while
     /// checking or preparing it).
     public let moddedAttempt: Bool
+    /// Known fork modes of an attempt that failed before it had a configuration.
+    public internal(set) var modes: LaunchModes?
     public var comparison: LaunchComparison? {
         guard let previous, let attempted else { return nil }
         return LaunchComparison(previous: previous.configuration, current: attempted, moddedAttempt: moddedAttempt)

@@ -169,7 +169,8 @@ import RuntimeManager
         if case .failed(let failure) = launchStates[id], recent?.freezeStage == nil {
             return LaunchIssueContext(game: game, configuration: failure.diagnosis?.attempted ?? recent?.configuration,
                 gameVersion: gameRecord(id)?.installed?.tag, previous: failure.diagnosis?.previous?.configuration,
-                problem: .failure(failure.stage, failure.diagnosis?.reason ?? .unknown))
+                problem: .failure(failure.stage, failure.diagnosis?.reason ?? .unknown), modes: failure.diagnosis?.modes,
+                privateServerBlocked: failure.privateServerBlocked)
         }
         return LaunchIssueContext(game: game, configuration: recent?.configuration, gameVersion: gameRecord(id)?.installed?.tag,
             previous: baseline?.sessionID == recent?.sessionID ? nil : baseline?.configuration,
@@ -309,6 +310,13 @@ import RuntimeManager
                     _ = await self.refreshLaunchSession(id)
                     return
                 }
+                // The last wait before the launch boundary: a toggle still being saved
+                // lands first, a failed save never launches the previous mode, and
+                // the core launches from exactly this snapshot, so an edit queued
+                // after it can't change the mode of this launch.
+                // The one-time recovery retry never uses private server mode, so
+                // its settings can't block or change it.
+                let privateServerSettings = retryID == nil ? try await self.flushPrivateServerSettings(for: id) : nil
                 if let request = updateRequest {
                     // The installed build, profile or console can change during Play preflight.
                     guard request.matches(record, profile: self.launchSettings(for: id).accountProfile),
@@ -326,7 +334,8 @@ import RuntimeManager
                 let events = if let retryID {
                     try await services.retryLastSuccessful(game: game, record: record, retryID: retryID)
                 } else {
-                    try await services.launch(game: game, record: record, profile: choice)
+                    try await services.launch(game: game, record: record, profile: choice,
+                        privateServerSettings: privateServerSettings)
                 }
                 for await event in events {
                     if Task.isCancelled { return } // Detaches the observer; core supervision survives.
@@ -342,6 +351,11 @@ import RuntimeManager
                 self.launchStates[id] = nil
                 self.liveLaunchGames.remove(id)
                 if self.launchSlotOwner == id { self.launchSlotOwner = nil }
+            } catch let blocked as PrivateServerPlayBlocked {
+                // Nothing was launched, so there is nothing to diagnose or retry.
+                self.recordLaunchFailure(LaunchFailureInfo(stage: .preflight, message: blocked.message, hasLog: false,
+                    unverifiedBuild: false, privateServerBlocked: true), id: id)
+                _ = await self.refreshLaunchSession(id)
             } catch {
                 if let installed = await self.recheckInstalledRecordForPlay(id)?.installed {
                     let diagnosed = await services.diagnose(game: id, gameBuild: installed.tag, gameBuildID: installed.buildID, reason: .classify(error))

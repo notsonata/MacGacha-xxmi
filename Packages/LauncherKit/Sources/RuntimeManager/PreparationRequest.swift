@@ -35,7 +35,7 @@ public struct PreparationRequest: Equatable, Sendable {
     /// The ZZZ edition whose saved WebView render method is cleared, if any.
     public let webViewRenderReset: Region?
     public let wpfSoftwareRendering: Bool
-    public let gameData: GameDataTransferRequest?
+    public var gameData: GameDataTransferRequest?
 
     public init(retina: Bool, steamShim: URL?, dxmtExtras: [String], nvidiaKeys: Bool, crypt32Native: Bool = false,
         starRailFrameRate: StarRailFrameRate? = nil, starRailRegion: Region = .global, windowsVersion: WineWindowsVersion? = nil,

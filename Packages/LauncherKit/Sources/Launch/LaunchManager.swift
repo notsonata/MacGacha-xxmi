@@ -23,10 +23,19 @@ public protocol LaunchNativeProxyOverridePreparing: Sendable {
 }
 extension LaunchPreparation: LaunchNativeProxyOverridePreparing {}
 
+/// Registry half of the private server patch DLL. A preparation without it
+/// cannot own the override, so a launch with a patch fails closed.
+public protocol LaunchPrivateServerOverridePreparing: Sendable {
+    @discardableResult func reconcilePrivateServerOverrides(prefix: URL, wineBinary: URL, dllStem: String?) async throws -> NativeProxyOverrideOutcome
+}
+extension LaunchPreparation: LaunchPrivateServerOverridePreparing {}
+
 /// Owns supervision independently of any UI observer. Cancelling or discarding the
 /// event stream detaches that observer; it never cancels the game or its restore.
 public actor LaunchManager {
     package typealias ProxyFactory = @Sendable ([String], @escaping @Sendable (String) -> Void) async throws -> any LaunchSessionProxy
+    package typealias RoutedProxyFactory = @Sendable ([String], SessionProxyRouting?,
+        @escaping @Sendable (String) -> Void) async throws -> any LaunchSessionProxy
     private let recipeOverrides: [String: LaunchRecipe]
     private let paths: AppPaths
     private let eventLog: EventLog
@@ -46,7 +55,20 @@ public actor LaunchManager {
     private let keepsFileIdentity: @Sendable (URL) throws -> Bool
     private let operatingSystemVersion: OperatingSystemVersion
     private let environment: LaunchEnvironment?
-    private let proxyFactory: ProxyFactory
+    private let proxyFactory: RoutedProxyFactory
+    private let privateServerPatchFiles: PrivateServerPatchFiles
+    private let privateServerProbe: any PrivateServerReadinessProbing
+    // nil reads the status of the server child this instance spawned.
+    private let privateServerStatus: (@Sendable (ProcessIdentity) throws -> SessionChildStatus)?
+    private let privateServerSignal: @Sendable (Int32, Int32) -> Int32
+    // nil confirms a server PID and start time through the process inspector.
+    private let privateServerIsAlive: (@Sendable (ProcessIdentity) -> Bool)?
+    private let privateServerStartupTimeout: Duration
+    private let privateServerPollInterval: Duration
+    private let privateServerGracePeriod: Duration
+    private let privateServerDotnetSearchPaths: [URL]?
+    // nil scans the process table for the session's environment marker.
+    private let privateServerDescendants: (@Sendable (UUID, ProcessInspectionScope) throws -> [ProcessIdentity])?
     private let injectionPreparation: (any LaunchInjectionPreparing)?
     private let nativeProxyFiles: NativeProxyFiles
     private let nativeLogHarvester: NativeProxyLogHarvester
@@ -81,6 +103,8 @@ public actor LaunchManager {
         var lifecycleLog: SessionLifecycleLog?
         var recoveredLogEvidenceReady = false
         var proxy: (any LaunchSessionProxy)?
+        // Set only for a server this instance spawned; reattachment uses the journal.
+        var ownedPrivateServer: ManagedPrivateServer?
         // Process lifetime is independent of file recovery and journal durability.
         // Reattached UI observers must stop their window timers at verified end.
         var hasEnded = false
@@ -138,7 +162,17 @@ public actor LaunchManager {
         self.recipeOverrides = [:]
         self.hideHooks = .none; self.beforeJournalRead = {}; self.beforeRecoveryRead = {}
         self.sessionProvenance = Self.currentSessionProvenance
-        self.proxyFactory = { hosts, log in try await SessionProxy.start(blockedHosts: hosts, log: log) }
+        self.proxyFactory = { hosts, routing, log in try await SessionProxy.start(blockedHosts: hosts, routing: routing, log: log) }
+        self.privateServerPatchFiles = PrivateServerPatchFiles()
+        self.privateServerProbe = URLSessionPrivateServerProbe()
+        self.privateServerStatus = nil
+        self.privateServerSignal = { kill($0, $1) }
+        self.privateServerIsAlive = nil
+        self.privateServerStartupTimeout = .seconds(60)
+        self.privateServerPollInterval = .milliseconds(250)
+        self.privateServerGracePeriod = .seconds(5)
+        self.privateServerDotnetSearchPaths = nil
+        self.privateServerDescendants = nil
         self.injectionPreparation = injectionPreparation
         self.nativeProxyFiles = NativeProxyFiles()
         self.nativeLogHarvester = NativeProxyLogHarvester()
@@ -165,6 +199,17 @@ public actor LaunchManager {
         keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true },
         now: @escaping @Sendable () -> Date = Date.init,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        routedProxyFactory: RoutedProxyFactory? = nil,
+        privateServerPatchFiles: PrivateServerPatchFiles = PrivateServerPatchFiles(),
+        privateServerProbe: any PrivateServerReadinessProbing = URLSessionPrivateServerProbe(),
+        privateServerStatus: (@Sendable (ProcessIdentity) throws -> SessionChildStatus)? = nil,
+        privateServerSignal: @escaping @Sendable (Int32, Int32) -> Int32 = { kill($0, $1) },
+        privateServerIsAlive: (@Sendable (ProcessIdentity) -> Bool)? = nil,
+        privateServerStartupTimeout: Duration = .seconds(60),
+        privateServerPollInterval: Duration = .milliseconds(250),
+        privateServerGracePeriod: Duration = .seconds(5),
+        privateServerDotnetSearchPaths: [URL]? = nil,
+        privateServerDescendants: (@Sendable (UUID, ProcessInspectionScope) throws -> [ProcessIdentity])? = nil,
         environment: LaunchEnvironment? = nil) {
         self.environment = environment
         self.keepsFileIdentity = keepsFileIdentity
@@ -178,7 +223,16 @@ public actor LaunchManager {
         self.spawner = spawner; self.inspector = inspector; self.runner = runner; self.clock = clock; self.displayProbe = displayProbe
         self.fpsInjectorStatus = fpsInjectorStatus
         self.inspectHostsFile = inspectHostsFile
-        self.proxyFactory = proxyFactory; self.baseEnvironment = baseEnvironment; self.journalFileOps = journalFileOps
+        self.proxyFactory = routedProxyFactory ?? { hosts, _, log in try await proxyFactory(hosts, log) }
+        self.privateServerPatchFiles = privateServerPatchFiles; self.privateServerProbe = privateServerProbe
+        self.privateServerStatus = privateServerStatus; self.privateServerSignal = privateServerSignal
+        self.privateServerIsAlive = privateServerIsAlive
+        self.privateServerStartupTimeout = privateServerStartupTimeout
+        self.privateServerPollInterval = privateServerPollInterval
+        self.privateServerGracePeriod = privateServerGracePeriod
+        self.privateServerDotnetSearchPaths = privateServerDotnetSearchPaths
+        self.privateServerDescendants = privateServerDescendants
+        self.baseEnvironment = baseEnvironment; self.journalFileOps = journalFileOps
         self.recipeOverrides = recipeOverrides
         self.hideHooks = hideHooks; self.beforeJournalRead = beforeJournalRead; self.beforeRecoveryRead = beforeRecoveryRead
         self.sessionProvenance = sessionProvenance
@@ -222,9 +276,13 @@ public actor LaunchManager {
         return (boot, Double(instant.tv_sec) + Double(instant.tv_nsec) / 1e9)
     }
 
+    /// `privateServerSettings` is the snapshot the app committed for this
+    /// launch; nil reads the saved settings. The risk acknowledgment is always
+    /// read from its own record.
     public func launch(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String? = nil,
-        profile: LaunchProfileChoice = .current) -> AsyncStream<LaunchEvent> {
-        launch(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: nil, profile: profile)
+        profile: LaunchProfileChoice = .current, privateServerSettings: PrivateServerSettings? = nil) -> AsyncStream<LaunchEvent> {
+        launch(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: nil, profile: profile,
+            privateServerSettings: privateServerSettings)
     }
 
     public func retryLastSuccessful(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String? = nil, retryID: UUID) throws -> AsyncStream<LaunchEvent> {
@@ -308,7 +366,8 @@ public actor LaunchManager {
         return LaunchDiagnosis(reason: reason, previous: previous, attempted: attempted, retryID: retryID, moddedAttempt: moddedAttempt)
     }
 
-    private func launch(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous: SuccessfulLaunch?, profile: LaunchProfileChoice) -> AsyncStream<LaunchEvent> {
+    private func launch(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous: SuccessfulLaunch?,
+        profile: LaunchProfileChoice, privateServerSettings: PrivateServerSettings? = nil) -> AsyncStream<LaunchEvent> {
         let pair = AsyncStream<LaunchEvent>.makeStream()
         // Reserve synchronously, before an actor reentrancy point or any I/O.
         if let busy = reservedGame ?? contexts.keys.sorted().first ?? supervision.keys.sorted().first ?? unresolvedStartup.sorted().first {
@@ -328,7 +387,8 @@ public actor LaunchManager {
         retries = retries.filter { $0.value.game != game.id }
         reservedGame = game.id
         // This owner task is deliberately unrelated to stream termination.
-        supervision[game.id] = Task { await self.start(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: previous, profile: profile, events: pair.continuation) }
+        supervision[game.id] = Task { await self.start(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: previous,
+            profile: profile, privateServerSettings: privateServerSettings, events: pair.continuation) }
         return pair.stream
     }
 
@@ -368,7 +428,8 @@ public actor LaunchManager {
         note(context, "game window ready")
     }
 
-    private func start(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous baseline: SuccessfulLaunch?, profile requestedProfile: LaunchProfileChoice, events: AsyncStream<LaunchEvent>.Continuation) async {
+    private func start(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous baseline: SuccessfulLaunch?,
+        profile requestedProfile: LaunchProfileChoice, privateServerSettings: PrivateServerSettings?, events: AsyncStream<LaunchEvent>.Continuation) async {
         let previous = baseline?.configuration
         defer { finishedSupervision(game: game.id) }
         // A report briefly holds the session lock. Wait for it instead of failing as busy.
@@ -380,6 +441,7 @@ public actor LaunchManager {
         // failure after Mods On was confirmed counts as modded.
         var moddedAttempt = false
         var hostsFileRedirects: HostsFileRedirects?
+        var privateServer: PrivateServerPlan?
         let recipe = recipeOverrides[game.id] ?? Recipes.recipe(for: game.id)
         var unverified = recipe?.isVerified(build: gameBuild) != true
         do {
@@ -409,6 +471,15 @@ public actor LaunchManager {
             }
             let profile = try settings.requireProfile()
             event("Launch started", game: game.id, metadata: ["backend": settings.backend.rawValue])
+            privateServer = try await privateServerPlan(game: game, retry: previous != nil, committed: privateServerSettings)
+            // A custom game folder replaces the official one for the whole session.
+            let officialInstallRoot = installRoot
+            let installRoot = privateServer?.customInstallRoot ?? officialInstallRoot
+            // The official build describes the managed installation only: an
+            // unmanaged custom folder is never treated as a verified build.
+            let customFolder = privateServer?.customInstallRoot.map {
+                $0.standardizedFileURL != officialInstallRoot.standardizedFileURL } ?? false
+            if customFolder { unverified = true }
             if let matches = await inspectHostsFile(game.family), matches.totalCount > 0 {
                 hostsFileRedirects = matches
                 eventLog.post(.warning, "launch", "Hosts file redirects detected", metadata: ["count": String(matches.totalCount)])
@@ -436,10 +507,12 @@ public actor LaunchManager {
             let selection = try await previous.mapSelection(using: runtimes, settings: settings)
             let bundle = selection.bundle
             // Catalog revisions can ship new bundle IDs for a compiled profile, so verify by profile.
-            unverified = !recipe.isVerified(build: gameBuild, settings: settings, runtimeBundleID: selection.runtimeProfileID)
+            unverified = customFolder || !recipe.isVerified(build: gameBuild, settings: settings, runtimeBundleID: selection.runtimeProfileID)
             event("Launch runtime selected", game: game.id, metadata: ["runtimeBundle": bundle.id.rawValue,
                 "buildVerification": unverified ? "unverified" : "verified"])
-            let namespace = profile.prefixNamespace(for: game.id)
+            // Private server sessions never touch an official prefix, whichever
+            // Wine profile is selected.
+            let namespace = privateServer == nil ? profile.prefixNamespace(for: game.id) : PrivateServerSupport.prefixGameID(for: game.id)
             let prefix = try await prefixes.prefixURL(game: namespace, bundle: bundle)
             let supportsSurround = SurroundAudio.isSupported(on: operatingSystemVersion)
             if settings.surroundSound && !supportsSurround && SurroundAudio.applies(game: game.id, backend: settings.backend, bundleID: selection.runtimeProfileID) {
@@ -449,6 +522,7 @@ public actor LaunchManager {
             let requiredComponents = LaunchResolver.requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: selection.runtimeProfileID,
                 operatingSystemVersion: operatingSystemVersion)
             attempted = LaunchConfiguration(gameBuild: gameBuild, gameBuildID: gameBuildID, selection: selection, recipeVersion: recipe.recipeVersion, settings: settings, requiredComponents: requiredComponents, environment: environment)
+            attempted?.modes = LaunchModes(privateServer: privateServer != nil)
             // Read-only, still before any journal or prefix work; after the attempted
             // configuration so a failure here can be compared with the last good one.
             if injectionAllowed, let injectionPreparation {
@@ -493,14 +567,22 @@ public actor LaunchManager {
                 let pin = try RuntimePin.pin(paths: paths, componentIDs: ids)
                 return (lock, pin)
             }
+            // Another edition may have been installed into the custom folder since
+            // preflight: recheck under session exclusion. The binding check is
+            // repeated under the location claim lock with the first journal write.
+            if let custom = privateServer?.customInstallRoot { try await requireSeparateCustomGameFolder(custom, game: game.id) }
             // The app's record was captured before preflight awaits. Recheck under
             // session exclusion so another process cannot update/move the game in
             // that interval and make the saved configuration evidence inaccurate.
             if let gameBuildID {
+                // A custom folder has no record of its own to compare against;
+                // the official folder chosen as the custom one still does.
                 guard let record = try await GameRecordStore(directory: paths.games).load(game.id),
-                    record.installed?.tag == gameBuild, record.installed?.buildID == gameBuildID,
-                    record.installPath.standardizedFileURL == installRoot.standardizedFileURL,
-                    record.installIdentity == identity, record.pending == nil, !record.uninstalling else {
+                    customFolder || (record.installed?.tag == gameBuild
+                        && record.installed?.buildID == gameBuildID
+                        && record.installPath.standardizedFileURL == installRoot.standardizedFileURL
+                        && record.installIdentity == identity),
+                    record.pending == nil, !record.uninstalling else {
                     throw LauncherError.busy("Game installation changed before launch")
                 }
             }
@@ -542,13 +624,30 @@ public actor LaunchManager {
             attempted = LaunchConfiguration(gameBuild: gameBuild, gameBuildID: gameBuildID, selection: selection,
                 recipeVersion: recipe.recipeVersion, settings: settings, requiredComponents: requiredComponents,
                 gameModeEnabled: globalSettings.gameModeEnabled && helper != nil, environment: environment)
+            attempted?.modes = LaunchModes(privateServer: privateServer != nil)
             session.configuration = attempted
             session.historyRetry = previous != nil
+            session.privateServer = privateServer.map {
+                PrivateServerSessionRecord(dispatchURL: $0.endpoint.normalizedURLString, customInstallRoot: $0.customInstallRoot)
+            }
             let context = Context(session: session, lock: lock, pin: pin, hostsFileRedirects: hostsFileRedirects)
             context.endOutcome = "startup failure"
             context.continuation = events; context.unverifiedBuild = unverified; contexts[game.id] = context
             stage = .snapshot; events.yield(.stage(stage))
-            try await persist(context.session)
+            if let custom = privateServer?.customInstallRoot {
+                // A custom folder has no record, so no install, adopt or move of
+                // another edition can see it until the journal names it. The leaf
+                // claim lock makes the final check and that journal one step;
+                // it is never held across the session, so another edition's
+                // download keeps running.
+                let claim = try await BlockingIO.run { try LaunchMutationBarrier.acquireLocationClaimLock(paths: paths) }
+                defer { claim.release() }
+                try await requireSeparateCustomGameFolder(custom, game: game.id)
+                try await persist(context.session)
+                claim.release()
+            } else {
+                try await persist(context.session)
+            }
             if logsEnabled {
                 let clock = clock
                 context.log = try await BlockingIO.run {
@@ -569,7 +668,10 @@ public actor LaunchManager {
             stage = .prepare; events.yield(.stage(stage)); note(context, "stage prepare")
             let initialized = try await prefixes.createPrefix(game: namespace, bundle: bundle)
             guard initialized.standardizedFileURL == prefix.standardizedFileURL else { throw LauncherError.io("Prefix changed during preparation") }
-            let prepared = try await preparation.ensure(prefix: prefix, wineBinary: bundle.wineBinary, request: preview.preparation)
+            var request = preview.preparation
+            // Official accounts and settings never enter a private server prefix.
+            if privateServer != nil { request.gameData = nil }
+            let prepared = try await preparation.ensure(prefix: prefix, wineBinary: bundle.wineBinary, request: request)
             if let frameRate = prepared.starRailFrameRate, frameRate == .missing || frameRate == .unreadable {
                 events.yield(.note(.starRailSettingsMissing))
                 let reason = frameRate == .missing ? "missing" : "unreadable"
@@ -585,13 +687,16 @@ public actor LaunchManager {
             let injection = injectionAllowed ? try await prepareInjection(game: game, settings: settings, bundle: bundle,
                 prefix: prefix, context: context) : nil
             moddedAttempt = injection != nil
-            context.session.configuration?.modes = LaunchModes(mods: moddedAttempt)
+            context.session.configuration?.modes = LaunchModes(mods: moddedAttempt, privateServer: privateServer != nil)
             attempted = context.session.configuration
             // Still idle: no helper has started. Mods OFF (and a recovery retry)
             // also reconciles so that overrides this app owns are removed;
             // unowned OFF makes no Wine call.
             try await reconcileNativeProxyOverrides(game: game, bundle: bundle, prefix: prefix,
                 native: injection?.loading == .nativeProxy, context: context)
+            if let privateServer {
+                try await reconcilePrivateServerOverrides(bundle: bundle, prefix: prefix, stem: privateServer.patchStem, context: context)
+            }
             let original = context.session, log = context.log, hideHooks = hideHooks, keepsFileIdentity = keepsFileIdentity, beforeJournalRead = beforeJournalRead
             let (hiddenSnapshot, hideResult) = try await BlockingIO.run {
                 var snapshot = original
@@ -615,7 +720,11 @@ public actor LaunchManager {
             let logger: @Sendable (String) -> Void = {
                 if logsEnabled, let lifecycleLog { sessionLogWriter.post(.line(lifecycleLog, $0), bytes: $0.utf8.count) }
             }
-            context.proxy = try await proxyFactory(preview.blockedHosts, logger)
+            let routing = privateServer.map {
+                SessionProxyRouting.starRailPrivateServer(targetHost: $0.endpoint.host, targetPort: $0.endpoint.port,
+                    targetUseTLS: $0.endpoint.scheme == "https")
+            }
+            context.proxy = try await proxyFactory(preview.blockedHosts, routing, logger)
             context.session.proxyPort = context.proxy?.port
             let displays = displayProbe.connectedDisplays()
             let resolved = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
@@ -645,10 +754,16 @@ public actor LaunchManager {
             } else {
                 processLaunch = resolved
             }
+            if let privateServer, let directory = privateServer.serverDirectory {
+                try await startPrivateServer(context, directory: directory, endpoint: privateServer.endpoint)
+            }
             stage = .spawn; events.yield(.stage(stage)); note(context, "stage spawn")
             if let injection, injection.loading == .nativeProxy {
                 // After every component copy and hide, before anything is spawned.
                 try await placeNativeProxy(context, configuration: injection.configuration)
+            }
+            if let patchDLL = privateServer?.patchDLL {
+                try await placePrivateServerPatch(context, source: patchDLL)
             }
             context.session.state = .spawning; try await persist(context.session)
             let spawner = spawner, output = context.log?.processOutput ?? .discard
@@ -669,15 +784,18 @@ public actor LaunchManager {
             let unreadable = thrown as? InjectionStateUnreadable
             let error = unreadable?.underlying ?? thrown
             if unreadable != nil { moddedAttempt = false }
-            if moddedAttempt { attempted?.modes = LaunchModes(mods: true) }
+            if moddedAttempt { attempted?.modes?.mods = true }
             event("Launch failed", game: game.id, level: .error, metadata: Self.failureMetadata(error, stage: stage))
-            let diagnosis = await diagnose(game: game.id, gameBuild: gameBuild, gameBuildID: gameBuildID, reason: .classify(error), attempted: attempted,
-                allowRetry: previous == nil, moddedAttempt: moddedAttempt)
+            var diagnosis = await diagnose(game: game.id, gameBuild: gameBuild, gameBuildID: gameBuildID, reason: .classify(error), attempted: attempted,
+                allowRetry: previous == nil && privateServer == nil, moddedAttempt: moddedAttempt)
+            // Private server settings can be refused before a configuration exists.
+            if attempted == nil, previous == nil, let settings = privateServerSettings { diagnosis.modes = LaunchModes(privateServer: settings.enabled) }
             if let context = contexts[game.id] {
                 // hide() may have durably recorded more entries before throwing.
                 if var persisted = try? await read(game: game.id), persisted.sessionID == context.session.sessionID {
                     // The in-memory native record is never older than the journal's.
                     persisted.nativeProxy = context.session.nativeProxy
+                    persisted.privateServer = context.session.privateServer
                     context.session = persisted
                 }
                 if let owned = context.ownedWrapper {
@@ -701,8 +819,11 @@ public actor LaunchManager {
                     if stage == .snapshot {
                         do { confirmedMissing = try await read(game: game.id) == nil } catch {}
                     }
-                    if confirmedMissing { contexts[game.id] = nil; reservedGame = nil }
-                    else { _ = await restore(context) }
+                    if confirmedMissing {
+                        // No journal was ever written, so no server was started either.
+                        await stopPrivateServer(context)
+                        contexts[game.id] = nil; reservedGame = nil
+                    } else { _ = await restore(context) }
                     await report(error, stage: stage, context: context, unverified: unverified, diagnosis: diagnosis)
                 }
             } else {
@@ -812,6 +933,298 @@ public actor LaunchManager {
         try journal.write(session)
     }
 
+    /// The validated settings one private server launch runs from.
+    private struct PrivateServerPlan: Sendable {
+        let endpoint: PrivateServerEndpoint
+        let serverDirectory: URL?
+        let patchDLL: URL?
+        let patchStem: String?
+        let customInstallRoot: URL?
+    }
+
+    /// nil for every launch without private server mode. A recovery retry never
+    /// uses it: it restores the last official configuration.
+    private func privateServerPlan(game: GameDefinition, retry: Bool, committed: PrivateServerSettings?) async throws -> PrivateServerPlan? {
+        guard PrivateServerSupport.supports(gameID: game.id) else { return nil }
+        let store = PrivateServerSettingsStore(paths: paths), id = game.id
+        if retry {
+            if (try? await BlockingIO.run { try store.load(game: id) })?.enabled == true {
+                event("Private server skipped for recovery retry", game: id)
+            }
+            return nil
+        }
+        // The app's committed snapshot is what the user saw saved; re-reading the
+        // file here could pick up a later edit queued while Play prepared.
+        let settings: PrivateServerSettings
+        if let committed { settings = committed }
+        else { settings = try await BlockingIO.run { try store.load(game: id) } }
+        guard settings.enabled else { return nil }
+        try settings.validate()
+        // Only the separate acceptance record counts; a hand-edited settings
+        // file cannot accept the risk. Any read failure fails closed.
+        guard try await BlockingIO.run({ try store.isRiskAcknowledged(for: id) }) else {
+            throw LauncherError.io("Private server mode requires acknowledging the risk first")
+        }
+        let custom = settings.customGameDirectoryURL?.standardizedFileURL
+        if let custom { try await requireSeparateCustomGameFolder(custom, game: id) }
+        return PrivateServerPlan(endpoint: try settings.validatedEndpoint(), serverDirectory: settings.serverDirectoryURL,
+            patchDLL: settings.patchDLLURL, patchStem: try settings.validatedPatchDLLName()?.stem,
+            customInstallRoot: custom)
+    }
+
+    /// A custom folder is hidden into and restored like an installation, so it
+    /// must never overlap another edition's installation, a folder another
+    /// edition's outstanding launch or unfinished move uses, or launcher data.
+    private func requireSeparateCustomGameFolder(_ folder: URL, game: String) async throws {
+        // Records and journals are read in one step on the store's I/O queue.
+        do {
+            try await GameRecordStore(directory: paths.games).checkLocation(folder, excluding: game,
+                reserved: [paths.root, paths.runtimes])
+        } catch LauncherError.unsafePath(_) {
+            throw LauncherError.io("The private server game folder overlaps another installation or MacGacha's data")
+        }
+    }
+
+    /// Patch files are only ever touched inside a private server prefix that is
+    /// a real directory directly under the launcher's prefix root.
+    private func requirePrivateServerPrefix(_ session: LaunchSession) async throws {
+        let prefixes = paths.prefixes.standardizedFileURL, prefix = session.prefix.standardizedFileURL
+        let name = prefix.lastPathComponent
+        guard prefix.deletingLastPathComponent().path == prefixes.path,
+            name.hasPrefix(PrivateServerSupport.prefixGameID(for: session.game) + "-") else {
+            throw LauncherError.unsafePath("private server prefix")
+        }
+        try await BlockingIO.run {
+            guard try ContainedFileSystem(root: prefixes).itemType(at: SafeRelativePath(name)) == .directory else {
+                throw LauncherError.unsafePath("private server prefix")
+            }
+        }
+    }
+
+    /// Runs while the prefix is idle. Without a patch it removes an override a
+    /// previous session owned.
+    private func reconcilePrivateServerOverrides(bundle: InstalledRuntimeBundle, prefix: URL, stem: String?,
+        context: Context) async throws {
+        guard let reconciler = preparation as? any LaunchPrivateServerOverridePreparing else {
+            if stem != nil { throw LauncherError.io("Private server DLL override preparation is unavailable") }
+            return
+        }
+        let outcome = try await reconciler.reconcilePrivateServerOverrides(prefix: prefix, wineBinary: bundle.wineBinary, dllStem: stem)
+        guard outcome.action != .unchanged || !outcome.residualKeys.isEmpty else { return }
+        let action = switch outcome.action { case .unchanged: "unchanged"; case .applied: "applied"; case .removed: "removed" }
+        note(context, "private server overrides \(action) residual=\(outcome.residualKeys.count)")
+        event("Private server overrides reconciled", game: context.session.game,
+            metadata: ["action": action, "residualKeys": String(outcome.residualKeys.count)])
+    }
+
+    /// The server stays out of the session's processes and groups: the watcher
+    /// would otherwise never see the game session end.
+    private func startPrivateServer(_ context: Context, directory: URL, endpoint: PrivateServerEndpoint) async throws {
+        guard !(await privateServerProbe.isReady(at: endpoint.readinessURL)) else {
+            throw LauncherError.busy("A server is already listening at the configured private server address")
+        }
+        let resolver = privateServerDotnetSearchPaths.map { PrivateServerSidecarResolver(dotnetSearchPaths: $0) }
+            ?? PrivateServerSidecarResolver()
+        // Durable intent first: a crash after the spawn and before the identity
+        // is recorded still leaves recovery something to scan for, including an
+        // unreadable process running from the resolved executable's own folder.
+        // The command is resolved exactly once: the folder journaled here is the
+        // folder of the executable that is spawned.
+        let serverDirectory = directory.standardizedFileURL, environment = baseEnvironment
+        let (command, executableRoot) = try await BlockingIO.run {
+            let command = try resolver.resolve(directory: directory, baseEnvironment: environment)
+            return (command, Self.privateServerExecutableRoot(command.executable, directory: serverDirectory))
+        }
+        context.session.privateServer?.serverDirectory = serverDirectory
+        context.session.privateServer?.serverExecutableRoot = executableRoot
+        context.session.privateServer?.serverLaunchPending = true
+        try await persist(context.session)
+        let game = context.session.game, sessionID = context.session.sessionID, boot = context.session.bootSessionUUID
+        let inspector = inspector
+        let roots = [serverDirectory] + (executableRoot.map { [$0] } ?? [])
+        _ = try await PrivateServerSidecar(resolver: resolver).start(command: command, endpoint: endpoint,
+            sessionID: sessionID, spawner: spawner, output: context.log?.processOutput ?? .discard,
+            probe: privateServerProbe, clock: clock, timeout: privateServerStartupTimeout,
+            pollInterval: privateServerPollInterval, gracePeriod: privateServerGracePeriod,
+            status: privateServerStatus ?? OwnedSessionChild.systemStatus, signal: privateServerSignal,
+            descendants: privateServerDescendantScan(sessionID: sessionID, identity: nil, group: nil,
+                bootSessionUUID: boot, executableRoots: roots),
+            // A failure after the spawn stops the child just spawned, so its scan
+            // must cover that identity and group.
+            descendantsForServer: { [self] managed in
+                self.privateServerDescendantScan(sessionID: sessionID, identity: managed.identity,
+                    group: managed.processGroupID, bootSessionUUID: boot,
+                    executableRoots: Self.privateServerExecutableRoots(directory: serverDirectory,
+                        recorded: executableRoot))
+            },
+            isAlive: privateServerIsAlive ?? { inspector.isAlive($0) },
+            onSpawn: { [self] managed in try await self.recordPrivateServerSpawn(managed, game: game, sessionID: sessionID) })
+        context.session.privateServer?.serverLaunchPending = nil
+        try await persist(context.session)
+        note(context, "private server ready")
+        event("Private server started", game: context.session.game)
+    }
+
+    /// Runs before the first readiness poll. A throw makes the sidecar stop the
+    /// child it just spawned.
+    private func recordPrivateServerSpawn(_ server: ManagedPrivateServer, game: String, sessionID: UUID) async throws {
+        guard let context = contexts[game], context.session.sessionID == sessionID else {
+            throw LauncherError.io("The launch session changed while the private server started")
+        }
+        context.ownedPrivateServer = server
+        context.session.privateServer?.serverProcess = server.identity
+        context.session.privateServer?.serverProcessGroupID = server.processGroupID
+        context.session.privateServer?.serverLaunchPending = true
+        try await persist(context.session)
+    }
+
+    /// Every process carrying this session's environment marker. The scope makes
+    /// an unreadable process of the server's group or identity, or one running
+    /// from the server folder, an uncertain scan. The group only counts with the
+    /// boot it was recorded in.
+    private nonisolated func privateServerDescendantScan(sessionID: UUID, identity: ProcessIdentity?,
+        group: Int32?, bootSessionUUID: String?, executableRoots: [URL]) -> PrivateServerSidecar.Descendants {
+        let scope = ProcessInspectionScope(executableRoots: executableRoots, processGroupIDs: group.map { [$0] } ?? [],
+            identities: identity.map { [$0] } ?? [], bootSessionUUID: bootSessionUUID)
+        if let privateServerDescendants { return { try privateServerDescendants(sessionID, scope) } }
+        let inspector = inspector
+        return {
+            try inspector.processes(environmentContains: PrivateServerSidecarResolver.sessionEnvironmentKey,
+                value: sessionID.uuidString, scope: scope).map(\.identity)
+        }
+    }
+
+    /// The folder of a resolved executable (a .NET SDK), unless it lies inside
+    /// the server folder or is a shared system command folder that would make
+    /// every unreadable process there uncertain. Links are followed first: a
+    /// Homebrew `/opt/homebrew/bin/dotnet` runs from its Cellar folder, which is
+    /// what the kernel reports. Synchronous filesystem I/O: use BlockingIO.run.
+    nonisolated static func privateServerExecutableRoot(_ executable: URL, directory: URL?) -> URL? {
+        let shared: Set<String> = ["/bin", "/usr/bin", "/sbin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin"]
+        let folder = executable.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent()
+        guard !shared.contains(folder.path) else { return nil }
+        if let directory = directory?.standardizedFileURL,
+            folder.path == directory.path || folder.path.hasPrefix(directory.path + "/") { return nil }
+        return folder
+    }
+
+    /// The server folder and the executable folder recorded in the journal
+    /// before the spawn (also after a launcher restart). The spawned command is
+    /// the one that folder was computed from.
+    private nonisolated static func privateServerExecutableRoots(directory: URL?, recorded: URL?) -> [URL] {
+        var roots = directory.map { [$0.standardizedFileURL] } ?? []
+        if let recorded = recorded?.standardizedFileURL, !roots.contains(recorded) { roots.append(recorded) }
+        return roots
+    }
+
+    /// SIGINT, grace, then SIGKILL, until the leader and every marked descendant
+    /// are gone. A server left by an earlier launcher run is signalled only in
+    /// the boot that started it. Ownership is cleared only on `.stopped`.
+    @discardableResult
+    private func stopPrivateServer(_ context: Context) async -> PrivateServerStopOutcome {
+        guard let record = context.session.privateServer, record.ownsServer || context.ownedPrivateServer != nil else {
+            return .stopped
+        }
+        let identity: ProcessIdentity?, group: Int32?
+        let status: PrivateServerSidecar.Status
+        if let owned = context.ownedPrivateServer {
+            identity = owned.identity; group = owned.processGroupID
+            status = privateServerStatus ?? OwnedSessionChild.systemStatus
+        } else {
+            guard let boot = context.session.bootSessionUUID else {
+                return .uncertain(reason: "The private server's boot is unknown")
+            }
+            let provenance = sessionProvenance
+            let current: String
+            do { current = try await BlockingIO.run { try provenance().bootSessionUUID } }
+            catch { return .uncertain(reason: "Boot provenance unavailable") }
+            identity = record.serverProcess; group = record.serverProcessGroupID
+            if current != boot {
+                // A reboot ended every process of that boot.
+                return await clearPrivateServerOwnership(context)
+            }
+            let inspector = inspector
+            status = { inspector.isAlive($0) ? .running : .exited(nil) }
+        }
+        let roots = Self.privateServerExecutableRoots(directory: record.serverDirectory,
+            recorded: record.serverExecutableRoot)
+        let inspector = inspector
+        // Shared with the startup cleanup: a leader the readiness poll reaped is
+        // never asked about or signalled again.
+        var outcome = await PrivateServerSidecar().stop(identity: identity, processGroupID: group, clock: clock,
+            gracePeriod: privateServerGracePeriod, status: status, signal: privateServerSignal,
+            descendants: privateServerDescendantScan(sessionID: context.session.sessionID, identity: identity, group: group,
+                bootSessionUUID: context.session.bootSessionUUID, executableRoots: roots),
+            isAlive: privateServerIsAlive ?? { inspector.isAlive($0) },
+            leaderState: context.ownedPrivateServer?.leaderState)
+        if case .stopped = outcome { outcome = await clearPrivateServerOwnership(context) }
+        switch outcome {
+        case .stopped: break
+        case .uncertain(let reason):
+            note(context, "private server stop uncertain: \(reason)")
+            event("Private server stop uncertain", game: context.session.game, level: .warning)
+        }
+        return outcome
+    }
+
+    /// Durable first: in-memory ownership (and its shared leader state) is
+    /// dropped only once the journal no longer names the server, so a failed
+    /// write leaves recovery pending with everything a retry needs.
+    private func clearPrivateServerOwnership(_ context: Context) async -> PrivateServerStopOutcome {
+        guard context.session.privateServer?.ownsServer == true else {
+            context.ownedPrivateServer = nil
+            return .stopped
+        }
+        var snapshot = context.session
+        snapshot.privateServer?.serverProcess = nil
+        snapshot.privateServer?.serverProcessGroupID = nil
+        snapshot.privateServer?.serverLaunchPending = nil
+        do { try await persist(snapshot) }
+        catch {
+            event("Private server ownership not cleared", game: context.session.game, level: .warning)
+            return .uncertain(reason: "Could not persist private server shutdown")
+        }
+        context.session.privateServer?.serverProcess = nil
+        context.session.privateServer?.serverProcessGroupID = nil
+        context.session.privateServer?.serverLaunchPending = nil
+        context.ownedPrivateServer = nil
+        return .stopped
+    }
+
+    /// Write-ahead placement through the journal, like `placeNativeProxy`.
+    private func placePrivateServerPatch(_ context: Context, source: URL) async throws {
+        try await requirePrivateServerPrefix(context.session)
+        let paths = paths, journalFileOps = journalFileOps, beforeJournalRead = beforeJournalRead, files = privateServerPatchFiles
+        let original = context.session
+        let (placed, result) = try await BlockingIO.run {
+            var snapshot = original
+            var record: PrivateServerPatchRecord?
+            let journal = LaunchJournal(paths: paths, fileOps: journalFileOps, sessionOwned: true, beforeRead: beforeJournalRead)
+            let result = Result {
+                try files.place(sourceDLL: source, prefix: original.prefix.standardizedFileURL,
+                    sessionID: original.sessionID, record: &record) { next in
+                    var candidate = snapshot
+                    candidate.privateServer?.patchFile = next
+                    try Self.writePrivateServerOwnership(candidate, journal: journal)
+                    snapshot = candidate
+                }
+            }
+            snapshot.privateServer?.patchFile = record
+            return (snapshot, result)
+        }
+        context.session = placed
+        let owned = placed.privateServer?.patchFile != nil
+        note(context, owned ? "private server patch placed" : "private server patch not placed")
+        try result.get()
+        event("Private server patch placed", game: placed.game)
+    }
+
+    /// The only writer of patch ownership: a patch transaction step. It applies
+    /// the same session and hide checks as a native step.
+    private nonisolated static func writePrivateServerOwnership(_ session: LaunchSession, journal: LaunchJournal) throws {
+        try writeNativeOwnership(session, journal: journal)
+    }
+
     private func watch(game: String, executable: String) async {
         guard let context = contexts[game] else { return }
         let watcher = SessionWatcher(runtimesRoot: paths.runtimes, inspector: inspector, runner: runner, clock: clock)
@@ -837,6 +1250,7 @@ public actor LaunchManager {
                 context.continuation?.yield(.ended(normal: context.ready))
                 if !context.ready { noteFailure(LauncherError.io("The game ended before a window appeared"), stage: .watch, context: context) }
                 await stopProxy(context)
+                // restore() stops the private server and keeps it owned if uncertain.
                 _ = await restore(context)
                 if let failure = context.deferredFailure {
                     context.continuation?.yield(.stage(.report)); context.continuation?.yield(.failed(failure)); context.continuation?.finish()
@@ -1102,6 +1516,20 @@ public actor LaunchManager {
     }
 
     private func restore(_ context: Context) async -> RestoreOutcome {
+        // Covers a session that ended while MacGacha was closed. A server that
+        // cannot be confirmed stopped keeps the journal and recovery ownership.
+        if context.hasEnded, case .uncertain(let reason) = await stopPrivateServer(context) {
+            await pending(context, reason: reason)
+            return .pending(reason: reason)
+        }
+        if context.finalization == nil, context.session.privateServer?.patchFile != nil {
+            do { try await requirePrivateServerPrefix(context.session) }
+            catch {
+                let reason = "Private server files in the game prefix could not be restored yet"
+                await pending(context, reason: reason)
+                return .pending(reason: reason)
+            }
+        }
         do { try await verifiedEnd(context) }
         catch {
             await pending(context, reason: "Launch recovery could not finish")
@@ -1111,7 +1539,7 @@ public actor LaunchManager {
         note(context, "stage restore")
         context.continuation?.yield(.stage(.restore))
         let paths = paths, journalFileOps = journalFileOps, beforeJournalRead = beforeJournalRead, hideHooks = hideHooks, keepsFileIdentity = keepsFileIdentity
-        let files = nativeProxyFiles
+        let files = nativeProxyFiles, patchFiles = privateServerPatchFiles
         if context.finalization == nil {
             let original = context.session
             // After verified end and before the native files are removed.
@@ -1141,6 +1569,25 @@ public actor LaunchManager {
                             return (snapshot, .success(.pending(reason: reason)))
                         }
                     }
+                    if original.privateServer?.patchFile != nil {
+                        var record = original.privateServer?.patchFile
+                        let patch = patchFiles.restore(prefix: original.prefix, sessionID: original.sessionID, record: &record) { next in
+                            var candidate = snapshot
+                            candidate.privateServer?.patchFile = next
+                            try Self.writePrivateServerOwnership(candidate, journal: journal)
+                            snapshot = candidate
+                        }
+                        snapshot.privateServer?.patchFile = record
+                        if patch != .clean {
+                            let reason = if case .conflict = patch {
+                                "Private server files in the game prefix changed; launch recovery was retained"
+                            } else { "Private server files in the game prefix could not be restored yet" }
+                            snapshot.state = .recoveryPending
+                            // Best effort: the durable record is already sufficient to retry.
+                            try? Self.writePrivateServerOwnership(snapshot, journal: journal)
+                            return (snapshot, .success(.pending(reason: reason)))
+                        }
+                    }
                     let outcome = Result { try HiddenFiles(hooks: hideHooks, keepsFileIdentity: keepsFileIdentity).restore(session: &snapshot, journal: journal, retainResolvedJournal: true) }
                     return (snapshot, outcome)
                 }
@@ -1150,6 +1597,7 @@ public actor LaunchManager {
                     context.finalization = (session, outcome)
                 } else {
                     if session.nativeProxy != nil { note(context, "native proxy retained for recovery") }
+                    if session.privateServer?.patchFile != nil { note(context, "private server patch retained for recovery") }
                     restored(context, outcome: outcome)
                     context.continuation?.yield(.restored(outcome))
                     // Recovery can produce more lifecycle lines on a later retry.
@@ -1267,12 +1715,16 @@ public actor LaunchManager {
             try await injectionPreparation?.finish(configuration: injection)
         }
         let normal = ["normal", "while MacGacha was closed"].contains(context.endOutcome) && context.deferredFailure == nil
+        // An experimental private server session is never official evidence: it
+        // neither authorizes runtime cleanup nor replaces the launch baseline.
+        // It stays the last launch, so its freeze can be reported.
+        let official = context.session.privateServer == nil
         var frozen = true
         do {
             let paths = paths, session = context.session, log = eventLog
-            frozen = try await BlockingIO.run { try LaunchHistoryStore(paths: paths, log: log).recordAndCheckFreeze(session, normal: normal) }
+            frozen = try await BlockingIO.run { try LaunchHistoryStore(paths: paths, log: log).recordAndCheckFreeze(session, normal: normal && official) }
         } catch { event("Launch history recording unavailable", game: context.session.game, level: .warning) }
-        if !frozen, context.session.qualifiesSuccessfulLaunch(normal: normal) {
+        if official, !frozen, context.session.qualifiesSuccessfulLaunch(normal: normal) {
             let paths = paths, session = context.session
             do {
                 try await BlockingIO.run {
@@ -1375,6 +1827,7 @@ public actor LaunchManager {
                 persisted.startupPending = !context.hasEnded && context.watchPhase == .spawning
                 // persist keeps the durable native record; memory keeps the newest.
                 persisted.nativeProxy = context.session.nativeProxy
+                persisted.privateServer = context.session.privateServer
                 try await persist(persisted)
                 context.session = persisted
             }
@@ -1395,6 +1848,12 @@ public actor LaunchManager {
                 // Native ownership changes only through its transaction steps. A
                 // stale or racing snapshot can neither resurrect nor drop it.
                 session.nativeProxy = prior.nativeProxy
+                // The patch record follows the same rule; the server identity may change.
+                if let durable = prior.privateServer {
+                    var record = session.privateServer ?? durable
+                    record.patchFile = durable.patchFile
+                    session.privateServer = record
+                } else { session.privateServer?.patchFile = nil }
             }
             try journal.write(session)
         }
@@ -1408,7 +1867,8 @@ public actor LaunchManager {
         let diagnosis = if let diagnosis { diagnosis } else {
             await diagnose(game: context.session.game, gameBuild: context.session.configuration?.gameBuild ?? "unknown",
                 gameBuildID: context.session.configuration?.gameBuildID, reason: cause?.diagnosisReason ?? .classify(error), attempted: context.session.configuration,
-                allowRetry: context.session.historyRetry != true, moddedAttempt: context.session.injection != nil)
+                allowRetry: context.session.historyRetry != true && context.session.privateServer == nil,
+                moddedAttempt: context.session.injection != nil)
         }
         if stage == .watch {
             var metadata = Self.failureMetadata(error, stage: stage)
@@ -1639,7 +2099,7 @@ public actor LaunchManager {
     }
 
     private static func resolved(_ outcome: RestoreOutcome, session: LaunchSession) -> Bool {
-        guard session.hides.isEmpty, session.nativeProxy == nil else { return false }
+        guard session.hides.isEmpty, session.nativeProxy == nil, session.privateServer?.patchFile == nil else { return false }
         switch outcome {
         case .clean: return true
         case .conflict: return session.state == .recoveryConflict

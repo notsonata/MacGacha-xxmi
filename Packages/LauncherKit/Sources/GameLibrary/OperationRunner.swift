@@ -248,11 +248,14 @@ private actor RunnerSession {
             guard existing?.uninstalling != true, proposed?.uninstalling != true else { throw LauncherError.busy("finish uninstall first") }
             guard existing == nil || existing == proposed else { throw LauncherError.busy("game record changed") }
             try locationProbe.requireAvailable(at: proposal.root)
-            let others = try await store.records().filter { $0.key != game }.map(\.value)
             // Standalone runners lack the launcher's reserved roots, so only
             // library operations can admit an adopted game in Application Support.
             let ownership: FolderOwnership = kind == .install || reserved.isEmpty ? .created : proposed?.ownership ?? .created
-            try GameRecordRules.checkLocation(proposal.root, others: others, reserved: reserved, ownership: ownership)
+            let store = store, game = game
+            // Folders other editions' launches and moves use, which no record may name.
+            var others = try await store.records().filter { $0.key != game }.map(\.value)
+            var claimed = try await reserved + BlockingIO.run { try store.activeLocations(excluding: game) }
+            try GameRecordRules.checkLocation(proposal.root, others: others, reserved: claimed, ownership: ownership)
             let fresh = kind == .install && proposed?.installed == nil
             if fresh { try GameRecordRules.checkInstallFolder(proposal.root) }
             let root = try ContainedFileSystem(root: proposal.root, fileOps: fileOps,
@@ -265,7 +268,13 @@ private actor RunnerSession {
             hooks.reach(.afterGamePlanSaved)
             current = proposed ?? GameRecord(installPath: proposal.root, ownership: .created, executable: proposal.executable, installIdentity: identity, sandboxListPath: proposal.sandboxListPath)
             try await store.prepareManagedPaths(managedPaths, target: target, record: current, for: game)
-            try GameRecordRules.checkLocation(proposal.root, others: others, reserved: reserved, ownership: ownership)
+            // The final check and the record that claims the folder are one step
+            // under the leaf location claim lock, released before any transfer.
+            let claim = try await BlockingIO.run { try store.acquireLocationClaimLock() }
+            defer { claim.release() }
+            others = try await store.records().filter { $0.key != game }.map(\.value)
+            claimed = try await reserved + BlockingIO.run { try store.activeLocations(excluding: game) }
+            try GameRecordRules.checkLocation(proposal.root, others: others, reserved: claimed, ownership: ownership)
             if fresh, try !pinned.contentsOfRootDirectory().isEmpty {
                 throw LauncherError.io("folder is not empty — use an existing installation instead")
             }
@@ -275,6 +284,7 @@ private actor RunnerSession {
             current.deliveryQueueOwner = queueOwner
             current.pending = PendingOperation(kind: kind, planID: requested.id, planDigest: requested.planDigest, target: target)
             try await store.save(current, for: game)
+            claim.release()
             hooks.reach(.afterGamePendingSaved)
             plan = requested
         case .resume:

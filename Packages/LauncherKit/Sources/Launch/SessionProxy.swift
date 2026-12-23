@@ -4,19 +4,71 @@ import Foundation
 import Network
 import LauncherCore
 
+/// Optional private-server routing for one session. Plain HTTP to a redirected
+/// domain goes to the configured server. CONNECT to such a domain is refused by
+/// default, so an unpatched client cannot quietly tunnel to the official service.
+public struct SessionProxyRouting: Equatable, Sendable {
+    public let targetHost: String
+    public let targetPort: UInt16
+    /// Redirected plain-HTTP requests reach an https dispatch address over TLS
+    /// with the system's certificate verification.
+    public let targetUseTLS: Bool
+    public let redirectHosts: Set<String>
+    /// Each suffix matches itself and any of its subdomains.
+    public let redirectSuffixes: [String]
+    /// Exact hosts that are never redirected or refused by routing.
+    public let passthroughHosts: Set<String>
+    public let blockConnectOnRedirectDomains: Bool
+
+    public init(targetHost: String, targetPort: UInt16, targetUseTLS: Bool = false, redirectHosts: Set<String> = [],
+        redirectSuffixes: [String] = [], passthroughHosts: Set<String> = [], blockConnectOnRedirectDomains: Bool = true) {
+        self.targetHost = SessionProxy.normalize(host: targetHost)
+        self.targetPort = targetPort
+        self.targetUseTLS = targetUseTLS
+        self.redirectHosts = Set(redirectHosts.map(SessionProxy.normalize))
+        self.redirectSuffixes = redirectSuffixes.map { SessionProxy.normalize(host: String($0.drop(while: { $0 == "." }))) }
+            .filter { !$0.isEmpty }
+        self.passthroughHosts = Set(passthroughHosts.map(SessionProxy.normalize))
+        self.blockConnectOnRedirectDomains = blockConnectOnRedirectDomains
+    }
+
+    public static func starRailPrivateServer(targetHost: String, targetPort: UInt16,
+        targetUseTLS: Bool = false) -> SessionProxyRouting {
+        SessionProxyRouting(targetHost: targetHost, targetPort: targetPort, targetUseTLS: targetUseTLS,
+            redirectSuffixes: ["starrails.com", "bhsr.com", "hoyoverse.com", "mihoyo.com"],
+            passthroughHosts: ["autopatchos.starrails.com", "autopatchcn.bhsr.com"],
+            blockConnectOnRedirectDomains: true)
+    }
+
+    /// The target is never exempt: a routing that names a publisher host as its
+    /// target still refuses CONNECT to it.
+    func matchesRedirectDomain(_ normalizedHost: String) -> Bool {
+        guard !passthroughHosts.contains(normalizedHost) else { return false }
+        return redirectHosts.contains(normalizedHost)
+            || redirectSuffixes.contains { normalizedHost == $0 || normalizedHost.hasSuffix("." + $0) }
+    }
+
+    var targetHostHeader: String {
+        let host = targetHost.contains(":") ? "[\(targetHost)]" : targetHost
+        return targetPort == (targetUseTLS ? 443 : 80) ? host : "\(host):\(targetPort)"
+    }
+}
+
 /// Session-owned, loopback-only HTTP proxy. stop() acknowledges native
 /// cancellation of the listener and all accepted transports, including tunnels.
 public final class SessionProxy: Sendable {
     public let port: UInt16
     private let core: ProxyCore
     private init(port: UInt16, core: ProxyCore) { self.port = port; self.core = core }
-    public static func start(blockedHosts: [String], sessionLogsEnabled: Bool = true, log: @escaping @Sendable (String) -> Void) async throws -> SessionProxy {
-        try await start(blockedHosts: blockedHosts, sessionLogsEnabled: sessionLogsEnabled, log: log, options: SessionProxyOptions())
+    public static func start(blockedHosts: [String], sessionLogsEnabled: Bool = true, routing: SessionProxyRouting? = nil,
+        log: @escaping @Sendable (String) -> Void) async throws -> SessionProxy {
+        try await start(blockedHosts: blockedHosts, sessionLogsEnabled: sessionLogsEnabled, routing: routing, log: log,
+            options: SessionProxyOptions())
     }
-    package static func start(blockedHosts: [String], sessionLogsEnabled: Bool = true, log: @escaping @Sendable (String) -> Void,
-        options: SessionProxyOptions) async throws -> SessionProxy {
+    package static func start(blockedHosts: [String], sessionLogsEnabled: Bool = true, routing: SessionProxyRouting? = nil,
+        log: @escaping @Sendable (String) -> Void, options: SessionProxyOptions) async throws -> SessionProxy {
         let logger: @Sendable (String) -> Void = { line in if sessionLogsEnabled { log(line) } }
-        let core = ProxyCore(blocked: Set(blockedHosts.map(normalize)), log: logger, options: options)
+        let core = ProxyCore(blocked: Set(blockedHosts.map(normalize)), routing: routing, log: logger, options: options)
         let port: UInt16 = try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { c in core.queue.async { core.start(c) } }
@@ -32,7 +84,7 @@ public final class SessionProxy: Sendable {
         if let address = IPv6Address(host) { return address.debugDescription.lowercased() }
         if let authority = try? HTTPAuthority(host, defaultPort: 80) { return authority.host }
         var value = host.lowercased()
-        if value.hasSuffix(".") { value.removeLast() }
+        while value.hasSuffix(".") { value.removeLast() }
         return value
     }
     deinit { let core = core; core.queue.async { core.stop {} } }
@@ -54,6 +106,10 @@ package struct SessionProxyOptions: Sendable {
     // NWConnection TCP does not consult URLSession/system HTTP proxy settings.
     package var connector: @Sendable (String, UInt16) -> NWConnection = { host, port in
         NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+    }
+    /// Standard system trust evaluation for an https dispatch address.
+    package var tlsConnector: @Sendable (String, UInt16) -> NWConnection = { host, port in
+        NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tls)
     }
     package var schedule: @Sendable (ProxyDeadline, DispatchQueue, @escaping @Sendable () -> Void) -> ProxyCancellation = { kind, queue, action in
         let timer = ProxyDeadlineTimer(seconds: kind == .connect ? 30 : 600, queue: queue, action: action)
@@ -86,11 +142,23 @@ private final class ProxyDeadlineTimer: @unchecked Sendable {
     func cancel() { action = {}; source.cancel() }
 }
 
+private enum ProxyRoute {
+    case allow, block, redirect(SessionProxyRouting)
+    var word: String {
+        switch self {
+        case .allow: "allow"
+        case .block: "block"
+        case .redirect: "redirect"
+        }
+    }
+}
+
 // All mutable transport/session state is confined to this serial queue. The
 // unchecked annotations express that ownership, not concurrent mutable access.
 private final class ProxyCore: @unchecked Sendable {
     let queue = DispatchQueue(label: "MacGacha.SessionProxy")
     let blocked: Set<String>
+    let routing: SessionProxyRouting?
     let log: @Sendable (String) -> Void
     let options: SessionProxyOptions
     private var listener: NWListener?
@@ -100,8 +168,22 @@ private final class ProxyCore: @unchecked Sendable {
     private var stopping = false
     private var listenerCancelled = true
     private var stopWaiters: [@Sendable () -> Void] = []
-    init(blocked: Set<String>, log: @escaping @Sendable (String) -> Void, options: SessionProxyOptions) {
-        self.blocked = blocked; self.log = log; self.options = options
+    init(blocked: Set<String>, routing: SessionProxyRouting?, log: @escaping @Sendable (String) -> Void, options: SessionProxyOptions) {
+        self.blocked = blocked; self.routing = routing; self.log = log; self.options = options
+    }
+    func route(_ request: HTTPRequestHead) -> ProxyRoute {
+        let authority = request.authority
+        if let routing {
+            // Publisher domains are decided first, so no target exception can
+            // open a tunnel to one.
+            if routing.matchesRedirectDomain(authority.host) {
+                if !request.isConnect { return .redirect(routing) }
+                if routing.blockConnectOnRedirectDomains { return .block }
+            }
+            // Traffic already addressed to the private server is never touched.
+            if authority.host == routing.targetHost && authority.port == routing.targetPort { return .allow }
+        }
+        return blocked.contains(authority.host) ? .block : .allow
     }
     func start(_ c: CheckedContinuation<UInt16, any Error>) {
         guard !stopping else { c.resume(throwing: LauncherError.cancelled); return }
@@ -247,14 +329,28 @@ private final class ProxySession: @unchecked Sendable {
             do { request = try HTTPRequestHead(result.get()) }
             catch is ProxyCleanEOF { self.closeGracefully(); return }
             catch { self.fail(400); return }
-            let blocked = self.core.blocked.contains(request.authority.host)
-            self.core.log("\(request.authority.text) \(blocked ? "block" : "allow")")
-            guard !blocked else { self.fail(403); return }
-            self.open(request)
+            let route = self.core.route(request)
+            self.core.log("\(request.authority.text) \(route.word)")
+            switch route {
+            case .block: self.fail(403)
+            case .allow: self.open(request, host: request.authority.host, port: request.authority.port, head: request.forwarded)
+            case .redirect(let routing):
+                guard let head = Self.redirectedHead(request, routing: routing) else { self.fail(502); return }
+                self.open(request, host: routing.targetHost, port: routing.targetPort, head: head, tls: routing.targetUseTLS)
+            }
         }
     }
-    private func open(_ request: HTTPRequestHead) {
-        let upstream = ProxySocket(core.options.connector(request.authority.host, request.authority.port), queue: core.queue)
+    /// Only the Host line differs from an ordinary forward. The forwarded head
+    /// always ends with the Host and Connection lines the parser appended.
+    private static func redirectedHead(_ request: HTTPRequestHead, routing: SessionProxyRouting) -> Data? {
+        let suffix = Data("Host: \(request.authority.text)\r\nConnection: close\r\n\r\n".utf8)
+        guard request.forwarded.suffix(suffix.count) == suffix else { return nil }
+        return Data(request.forwarded.dropLast(suffix.count))
+            + Data("Host: \(routing.targetHostHeader)\r\nConnection: close\r\n\r\n".utf8)
+    }
+    private func open(_ request: HTTPRequestHead, host: String, port: UInt16, head: Data, tls: Bool = false) {
+        let connection = tls ? core.options.tlsConnector(host, port) : core.options.connector(host, port)
+        let upstream = ProxySocket(connection, queue: core.queue)
         own(upstream); connectGeneration += 1
         let generation = connectGeneration
         connecting = core.options.schedule(.connect, core.queue) { [weak self] in
@@ -274,7 +370,7 @@ private final class ProxySession: @unchecked Sendable {
                     upstream.tunnel(to: self.client) { halves.ended($0) }
                 }
             } else {
-                upstream.send(request.forwarded) { [weak self] ok in
+                upstream.send(head) { [weak self] ok in
                     guard let self, !self.closed, !self.ending else { return }
                     guard ok else { self.fail(502); return }
                     self.requestDone = HTTPBodyFrame(request.body).done

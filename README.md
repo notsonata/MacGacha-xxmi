@@ -68,6 +68,12 @@ Mod injection is off by default. Read [Is it safe?](#is-it-safe) before you enab
 
 **Updating the XXMI package.** After installing a new MacGacha, open **XXMI → Update** in each game to install its built-in package. Your mods and settings are kept. A package fix can also ship on its own as a standalone `XXMI-HSR-…zip` or `XXMI-ZZZ-…zip` on the [releases page](https://github.com/notsonata/MacGacha-xxmi/releases). Extract it and choose its folder in **XXMI → Import Package…**. MacGacha never replaces a newer imported package with an older built-in one without asking. A package that needs a newer MacGacha says so instead of installing. For maintainers, see [the XXMI build guide](compat/xxmi/README.md).
 
+## Private server mode (experimental, Star Rail only)
+
+This is in the source and not in a published release yet. It hasn't been verified in a live game under Wine.
+
+Global Honkai: Star Rail has an off-by-default **Private Server (Experimental)** section in the XXMI panel. It starts the game in a separate Wine prefix. For connections the game makes through MacGacha's session proxy, plain HTTP to official Star Rail and HoYoverse domains goes to your dispatch address and HTTPS connections to those domains are refused; connections that bypass the proxy aren't intercepted. Game asset downloads from `autopatchos.starrails.com` and `autopatchcn.bhsr.com` still pass through. The dispatch address can't be an official HoYoverse domain. It can start a March7thHoney folder you select, and it can place a patch DLL you select into that prefix. MacGacha bundles no server, patch DLL or game data. The private server prefix (`Prefixes/ps-starrail-*`) is separate from the official one: resetting Star Rail's Wine prefix doesn't touch it, and the Storage panel doesn't count or clean it. If the settings file is damaged, **Reset Private Server Settings** restores the defaults. Private servers break HoYoverse's terms. Never enter real HoYoverse account credentials.
+
 ## Install
 
 1. Download `MacGacha-<version>.dmg` from [fork releases](https://github.com/notsonata/MacGacha-xxmi/releases/latest), open it and drag **MacGacha** to **Applications**.
@@ -112,16 +118,16 @@ These upstream features haven't been tested together with mods. See the [upstrea
 
 ## Feedback
 
-**This fork's issue tracker is only for mod and XXMI problems.** Anything else goes upstream.
+**This fork's issue tracker is only for problems with mods, XXMI or the private server mode.** Anything else goes upstream.
 
 | Problem | Where to report |
 |---|---|
-| Mods, XXMI, SRMI or ZZMI: injection, the XXMI panel, mod import, broken or missing mod rendering, mod menus, **Apply Mods to Running Game**, F10 reloads, crashes only with **Mods** on | [This fork's issues](https://github.com/notsonata/MacGacha-xxmi/issues) |
+| Mods, XXMI, SRMI or ZZMI: injection, the XXMI panel, mod import, broken or missing mod rendering, mod menus, **Apply Mods to Running Game**, F10 reloads, crashes only with **Mods** on; the experimental Star Rail private server mode in source builds | [This fork's issues](https://github.com/notsonata/MacGacha-xxmi/issues) |
 | Everything else: installing, updating or verifying games, downloads, runtimes and Wine, launching without mods, performance, the launcher's interface | [Upstream MacGacha issues](https://github.com/deruta74/MacGacha/issues) |
 
-Not sure which it is? Turn **Mods** off and try again. If the problem is still there with mods off, it belongs upstream. Please don't report problems to upstream that only happen with this fork's mod support.
+Not sure which it is? Turn **Mods** (and the private server mode, if you use it) off and try again. If the problem is still there, it belongs upstream. Please don't report problems to upstream that only happen with this fork's mod support or private server mode.
 
-**Issues here that aren't about mods or XXMI will be closed without a reply.** So will Genshin Impact support requests.
+**Issues here that aren't about mods, XXMI or the private server mode will be closed without a reply.** So will Genshin Impact support requests.
 
 A good mod bug report includes:
 - your Mac model, macOS version, the game, its runtime and graphics backend
@@ -138,7 +144,7 @@ Use at your own risk. Running these games under Wine already needs community ant
 
 Mod injection adds its own risk on top of that. It loads 3DMigoto (SRMI or ZZMI) into the game process, which HoYoverse may treat as cheating, even when the Wine workaround itself works as intended. Injection is **off by default**. MacGacha asks you to acknowledge the ban risk before the first enable, and the XXMI panel shows the current setting before you launch. If you're worried, try it on a new free-to-play account first.
 
-With mods off, MacGacha downloads games only from HoYoverse's official servers and verifies every file. It doesn't change the game process, never edits `/etc/hosts` (it only reads it, to warn you when another launcher redirected game servers) and never asks for your password. Each game uses its own Wine prefix, but Wine is not a security sandbox and host paths stay reachable through Z:.
+With mods and the private server mode off, MacGacha downloads games only from HoYoverse's official servers and verifies every file. It doesn't change the game process (except for the opt-in Genshin FPS unlock), never edits `/etc/hosts` (it only reads it, to warn you when another launcher redirected game servers) and never asks for your password. Each game uses its own Wine prefix, but Wine is not a security sandbox and host paths stay reachable through Z:.
 
 ## Disclaimer
 

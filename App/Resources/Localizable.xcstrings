@@ -10075,6 +10075,88 @@
         }
       }
     },
+    "Choose a .dll file whose name uses only letters, numbers, periods, hyphens and underscores." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle eine .dll-Datei, deren Name nur Buchstaben, Ziffern, Punkte, Bindestriche und Unterstriche enthält."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige un archivo .dll cuyo nombre solo tenga letras, números, puntos, guiones y guiones bajos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez un fichier .dll dont le nom ne contient que des lettres, des chiffres, des points, des traits d’union et des tirets bas."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilih file .dll yang namanya hanya berisi huruf, angka, titik, tanda hubung, dan garis bawah."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前に英字、数字、ピリオド、ハイフン、アンダースコアのみを使用した.dllファイルを選択してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이름에 영문자, 숫자, 마침표, 하이픈, 밑줄만 사용한 .dll 파일을 선택하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha um arquivo .dll cujo nome use apenas letras, números, pontos, hifens e sublinhados."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите файл .dll, в имени которого есть только латинские буквы, цифры, точки, дефисы и знаки подчёркивания."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกไฟล์ .dll ที่ชื่อมีเพียงตัวอักษร ตัวเลข จุด ยัติภังค์ และขีดล่าง"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть файл .dll, назва якого містить лише латинські літери, цифри, крапки, дефіси та знаки підкреслення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn tệp .dll có tên chỉ gồm chữ cái, chữ số, dấu chấm, dấu gạch nối và dấu gạch dưới."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择名称仅包含字母、数字、句点、连字符和下划线的 .dll 文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇名稱僅包含字母、數字、句點、連字號和底線的 .dll 檔案。"
+          }
+        }
+      }
+    },
     "Choose Folder…" : {
       "localizations" : {
         "de" : {
@@ -11055,6 +11137,170 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇…"
+          }
+        }
+      }
+    },
+    "Clear" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entfernen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borrar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Effacer"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hapus"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリア"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지우기"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limpar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Очистить"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ล้าง"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Очистити"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xóa"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除"
+          }
+        }
+      }
+    },
+    "Client Patch DLL" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Client-Patch-DLL"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLL de parche del cliente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLL de patch du client"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLL patch klien"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クライアントパッチDLL"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클라이언트 패치 DLL"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLL de patch do cliente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLL-патч клиента"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLL แพตช์ไคลเอนต์"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLL-патч клієнта"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLL bản vá ứng dụng khách"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户端补丁 DLL"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用戶端修補 DLL"
           }
         }
       }
@@ -12948,6 +13194,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "D3DMetal（版本不明）"
+          }
+        }
+      }
+    },
+    "Dispatch URL" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispatch-URL"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL de dispatch"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL de dispatch"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL dispatch"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスパッチURL"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디스패치 URL"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL de dispatch"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL диспетчера"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL ของ Dispatch"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL диспетчера"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL dispatch"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispatch URL"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispatch URL"
           }
         }
       }
@@ -15667,6 +15995,88 @@
         }
       }
     },
+    "Enable experimental private server?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Experimentellen privaten Server aktivieren?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Activar el servidor privado experimental?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activer le serveur privé expérimental ?"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktifkan server privat eksperimental?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試験的なプライベートサーバーを有効にしますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실험적 프라이빗 서버를 활성화할까요?"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ativar o servidor privado experimental?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включить экспериментальный приватный сервер?"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดใช้งานเซิร์ฟเวอร์ส่วนตัวแบบทดลองหรือไม่"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увімкнути експериментальний приватний сервер?"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật máy chủ riêng thử nghiệm?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要启用实验性私服吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要啟用實驗性私服嗎？"
+          }
+        }
+      }
+    },
     "Enable Mods" : {
       "localizations" : {
         "de" : {
@@ -15827,6 +16237,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "啟用模組注入？"
+          }
+        }
+      }
+    },
+    "Enable Private Server" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Privaten Server aktivieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activar servidor privado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activer le serveur privé"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktifkan server privat"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライベートサーバーを有効にする"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프라이빗 서버 활성화"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ativar servidor privado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включить приватный сервер"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดใช้งานเซิร์ฟเวอร์ส่วนตัว"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увімкнути приватний сервер"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật máy chủ riêng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用私服"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟用私服"
           }
         }
       }
@@ -16320,6 +16812,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "英語"
+          }
+        }
+      }
+    },
+    "Enter an http or https address with only a host and an optional port, for example http://127.0.0.1:21000." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib eine http- oder https-Adresse nur mit Host und optionalem Port ein, zum Beispiel http://127.0.0.1:21000."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Introduce una dirección http o https con solo el host y un puerto opcional, por ejemplo http://127.0.0.1:21000."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisissez une adresse http ou https comportant uniquement un hôte et un port facultatif, par exemple http://127.0.0.1:21000."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masukkan alamat http atau https yang hanya berisi host dan port opsional, misalnya http://127.0.0.1:21000."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストと任意のポートだけを含むhttpまたはhttpsのアドレスを入力してください（例：http://127.0.0.1:21000）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트와 선택적 포트만 포함한 http 또는 https 주소를 입력하세요. 예: http://127.0.0.1:21000"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insira um endereço http ou https apenas com o host e uma porta opcional, por exemplo http://127.0.0.1:21000."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите адрес http или https, содержащий только хост и необязательный порт, например http://127.0.0.1:21000."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ป้อนที่อยู่ http หรือ https ที่มีเฉพาะโฮสต์และพอร์ต (ไม่บังคับ) เช่น http://127.0.0.1:21000"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введіть адресу http або https, що містить лише хост і необов’язковий порт, наприклад http://127.0.0.1:21000."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhập địa chỉ http hoặc https chỉ gồm máy chủ và cổng tùy chọn, ví dụ http://127.0.0.1:21000."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入仅包含主机和可选端口的 http 或 https 地址，例如 http://127.0.0.1:21000。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請輸入僅包含主機和選填連接埠的 http 或 https 位址，例如 http://127.0.0.1:21000。"
           }
         }
       }
@@ -18792,6 +19366,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "完整"
+          }
+        }
+      }
+    },
+    "Game Folder Override" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abweichender Spielordner"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carpeta del juego alternativa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autre dossier du jeu"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder game pengganti"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲームフォルダの上書き"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게임 폴더 재지정"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasta alternativa do jogo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Другая папка игры"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "โฟลเดอร์เกมทดแทน"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Інша папка гри"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thư mục game thay thế"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "替代游戏文件夹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "替代遊戲資料夾"
           }
         }
       }
@@ -25387,6 +26043,88 @@
         }
       }
     },
+    "Launch with private server" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit privatem Server starten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iniciar con servidor privado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lancer avec un serveur privé"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Luncurkan dengan server privat"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライベートサーバーで起動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프라이빗 서버로 실행"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iniciar com servidor privado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запускать с приватным сервером"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดเกมด้วยเซิร์ฟเวอร์ส่วนตัว"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запускати з приватним сервером"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khởi chạy với máy chủ riêng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用私服启动"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用私服啟動"
+          }
+        }
+      }
+    },
     "Less than a minute left" : {
       "comment" : "Estimated time remaining under one minute",
       "localizations" : {
@@ -26124,6 +26862,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本機執行環境"
+          }
+        }
+      }
+    },
+    "Local Server Folder" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordner des lokalen Servers"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carpeta del servidor local"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dossier du serveur local"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder server lokal"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカルサーバーのフォルダ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로컬 서버 폴더"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasta do servidor local"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Папка локального сервера"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "โฟลเดอร์เซิร์ฟเวอร์ในเครื่อง"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Папка локального сервера"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thư mục máy chủ cục bộ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地服务器文件夹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機伺服器資料夾"
           }
         }
       }
@@ -30482,6 +31302,88 @@
         }
       }
     },
+    "No client patch DLL is selected. Current Honkai: Star Rail builds require a compatible patch DLL to replace the login RSA key." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Client-Patch-DLL ausgewählt. Aktuelle Versionen von Honkai: Star Rail benötigen eine kompatible Patch-DLL, die den RSA-Schlüssel für die Anmeldung ersetzt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay ninguna DLL de parche del cliente seleccionada. Las versiones actuales de Honkai: Star Rail necesitan una DLL de parche compatible para sustituir la clave RSA de inicio de sesión."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucune DLL de patch du client n’est sélectionnée. Les versions actuelles de Honkai: Star Rail nécessitent une DLL de patch compatible pour remplacer la clé RSA de connexion."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Belum ada DLL patch klien yang dipilih. Versi Honkai: Star Rail saat ini memerlukan DLL patch yang kompatibel untuk mengganti kunci RSA login."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クライアントパッチDLLが選択されていません。現在の『崩壊：スターレイル』では、ログイン用RSA鍵を置き換える互換性のあるパッチDLLが必要です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클라이언트 패치 DLL이 선택되지 않았습니다. 현재 붕괴: 스타레일 빌드에서는 로그인 RSA 키를 교체하는 호환 패치 DLL이 필요합니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhuma DLL de patch do cliente está selecionada. As versões atuais de Honkai: Star Rail exigem uma DLL de patch compatível para substituir a chave RSA de login."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLL-патч клиента не выбран. Текущим сборкам Honkai: Star Rail нужен совместимый DLL-патч, заменяющий RSA-ключ входа."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ยังไม่ได้เลือก DLL แพตช์ไคลเอนต์ Honkai: Star Rail เวอร์ชันปัจจุบันต้องใช้ DLL แพตช์ที่เข้ากันได้เพื่อแทนที่คีย์ RSA สำหรับเข้าสู่ระบบ"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLL-патч клієнта не вибрано. Поточним збіркам Honkai: Star Rail потрібен сумісний DLL-патч, який замінює RSA-ключ входу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa chọn DLL bản vá ứng dụng khách. Các bản Honkai: Star Rail hiện tại cần một DLL bản vá tương thích để thay khóa RSA đăng nhập."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未选择客户端补丁 DLL。当前版本的《崩坏：星穹铁道》需要兼容的补丁 DLL 来替换登录 RSA 密钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未選擇用戶端修補 DLL。目前版本的《崩壞：星穹鐵道》需要相容的修補 DLL 來替換登入 RSA 金鑰。"
+          }
+        }
+      }
+    },
     "No Game Porting Toolkit found" : {
       "localizations" : {
         "de" : {
@@ -31381,6 +32283,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未安裝"
+          }
+        }
+      }
+    },
+    "Not set" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht festgelegt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin definir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non défini"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Belum diatur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未設定"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정되지 않음"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não definido"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не задано"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ยังไม่ได้ตั้งค่า"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не задано"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa đặt"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未设置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未設定"
           }
         }
       }
@@ -35169,6 +36153,416 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "呈現延遲"
+          }
+        }
+      }
+    },
+    "Private Server (Experimental)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Privater Server (experimentell)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Servidor privado (experimental)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serveur privé (expérimental)"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server privat (eksperimental)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライベートサーバー（試験運用）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프라이빗 서버(실험적)"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Servidor privado (experimental)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приватный сервер (экспериментально)"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เซิร์ฟเวอร์ส่วนตัว (ทดลอง)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приватний сервер (експериментально)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy chủ riêng (thử nghiệm)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "私服（实验性）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "私服（實驗性）"
+          }
+        }
+      }
+    },
+    "Reset Private Server Settings" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Privatserver-Einstellungen zurücksetzen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablecer ajustes del servidor privado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réinitialiser les réglages du serveur privé"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atur Ulang Pengaturan Server Privat"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライベートサーバー設定をリセット"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프라이빗 서버 설정 재설정"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redefinir ajustes do servidor privado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сбросить настройки приватного сервера"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รีเซ็ตการตั้งค่าเซิร์ฟเวอร์ส่วนตัว"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скинути налаштування приватного сервера"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đặt lại cài đặt máy chủ riêng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置私服设置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重設私服設定"
+          }
+        }
+      }
+    },
+    "A private server setting wasn't saved. Change it again in Mods before playing." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eine Privatserver-Einstellung wurde nicht gespeichert. Ändere sie vor dem Spielen unter Mods erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se guardó un ajuste del servidor privado. Vuelve a cambiarlo en Mods antes de jugar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un réglage du serveur privé n’a pas été enregistré. Modifiez-le à nouveau dans Mods avant de jouer."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sebuah pengaturan server privat tidak tersimpan. Ubah lagi di Mod sebelum bermain."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライベートサーバー設定が保存されませんでした。プレイする前にMODでもう一度変更してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프라이빗 서버 설정이 저장되지 않았습니다. 플레이하기 전에 모드에서 다시 변경하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um ajuste do servidor privado não foi salvo. Altere-o novamente em Mods antes de jogar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройка приватного сервера не сохранилась. Измените её ещё раз в разделе «Моды», прежде чем играть."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การตั้งค่าเซิร์ฟเวอร์ส่วนตัวไม่ได้ถูกบันทึก เปลี่ยนอีกครั้งในม็อดก่อนเล่น"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Налаштування приватного сервера не збереглося. Змініть його ще раз у розділі «Моди», перш ніж грати."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Một cài đặt máy chủ riêng chưa được lưu. Hãy thay đổi lại trong Mod trước khi chơi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有一项私服设置未能保存。请先在模组中重新更改后再开始游戏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有一項私服設定未能儲存。請先在模組中重新變更後再開始遊戲。"
+          }
+        }
+      }
+    },
+    "The private server settings can't be read. Reset them in Mods before playing." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Privatserver-Einstellungen können nicht gelesen werden. Setze sie vor dem Spielen unter Mods zurück."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pueden leer los ajustes del servidor privado. Restablécelos en Mods antes de jugar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les réglages du serveur privé ne peuvent pas être lus. Réinitialisez-les dans Mods avant de jouer."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pengaturan server privat tidak dapat dibaca. Atur ulang di Mod sebelum bermain."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライベートサーバー設定を読み取れません。プレイする前にMODでリセットしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프라이빗 서버 설정을 읽을 수 없습니다. 플레이하기 전에 모드에서 재설정하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não é possível ler os ajustes do servidor privado. Redefina-os em Mods antes de jogar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удаётся прочитать настройки приватного сервера. Сбросьте их в разделе «Моды», прежде чем играть."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ไม่สามารถอ่านการตั้งค่าเซิร์ฟเวอร์ส่วนตัวได้ รีเซ็ตในม็อดก่อนเล่น"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдається прочитати налаштування приватного сервера. Скиньте їх у розділі «Моди», перш ніж грати."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể đọc cài đặt máy chủ riêng. Hãy đặt lại trong Mod trước khi chơi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取私服设置。请先在模组中重置后再开始游戏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取私服設定。請先在模組中重設後再開始遊戲。"
+          }
+        }
+      }
+    },
+    "Private servers are experimental and break HoYoverse's terms. The game launches in an isolated Wine prefix, and its connections to official hosts through the session proxy are redirected or refused. Never use real HoYoverse account credentials with a private server." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Private Server sind experimentell und verstoßen gegen die Bedingungen von HoYoverse. Das Spiel startet in einem isolierten Wine-Präfix, und seine Verbindungen zu offiziellen Hosts über den Sitzungs-Proxy werden umgeleitet oder abgelehnt. Verwende auf einem privaten Server niemals echte Zugangsdaten eines HoYoverse-Kontos."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los servidores privados son experimentales e incumplen las condiciones de HoYoverse. El juego se inicia en un prefijo de Wine aislado, y sus conexiones a los hosts oficiales a través del proxy de la sesión se redirigen o se rechazan. No uses nunca las credenciales de una cuenta real de HoYoverse en un servidor privado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les serveurs privés sont expérimentaux et enfreignent les conditions de HoYoverse. Le jeu démarre dans un préfixe Wine isolé, et ses connexions aux hôtes officiels via le proxy de session sont redirigées ou refusées. N’utilisez jamais les identifiants d’un véritable compte HoYoverse sur un serveur privé."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server privat bersifat eksperimental dan melanggar ketentuan HoYoverse. Game diluncurkan dalam prefix Wine terpisah, dan koneksinya ke host resmi melalui proxy sesi dialihkan atau ditolak. Jangan pernah memakai kredensial akun HoYoverse asli di server privat."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライベートサーバーは試験的な機能で、HoYoverseの規約に違反します。ゲームは専用のWineプレフィックスで起動し、セッションプロキシを経由する公式ホストへの接続はリダイレクトまたは拒否されます。実際のHoYoverseアカウント情報は絶対に使用しないでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프라이빗 서버는 실험적 기능이며 HoYoverse 약관에 위배됩니다. 게임은 별도의 Wine 접두사에서 실행되며, 세션 프록시를 통한 공식 호스트 연결은 리디렉션되거나 거부됩니다. 실제 HoYoverse 계정 정보는 절대 사용하지 마세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os servidores privados são experimentais e violam os termos da HoYoverse. O jogo inicia em um prefixo isolado do Wine, e suas conexões com os hosts oficiais pelo proxy da sessão são redirecionadas ou recusadas. Nunca use as credenciais de uma conta real da HoYoverse em um servidor privado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приватные серверы — экспериментальная функция, нарушающая условия HoYoverse. Игра запускается в изолированном префиксе Wine, а её подключения к официальным хостам через прокси сеанса перенаправляются или отклоняются. Никогда не используйте на приватном сервере данные настоящей учётной записи HoYoverse."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เซิร์ฟเวอร์ส่วนตัวเป็นฟีเจอร์ทดลองและละเมิดข้อกำหนดของ HoYoverse เกมจะเปิดใน Wine Prefix ที่แยกต่างหาก และการเชื่อมต่อไปยังโฮสต์ทางการผ่านพร็อกซีของเซสชันจะถูกเปลี่ยนเส้นทางหรือปฏิเสธ ห้ามใช้ข้อมูลเข้าสู่ระบบของบัญชี HoYoverse จริงกับเซิร์ฟเวอร์ส่วนตัว"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приватні сервери — експериментальна функція, що порушує умови HoYoverse. Гра запускається в ізольованому префіксі Wine, а її підключення до офіційних хостів через проксі сеансу перенаправляються або відхиляються. Ніколи не використовуйте на приватному сервері дані справжнього облікового запису HoYoverse."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy chủ riêng là tính năng thử nghiệm và vi phạm điều khoản của HoYoverse. Trò chơi khởi chạy trong một prefix Wine riêng biệt, và các kết nối tới máy chủ chính thức qua proxy của phiên sẽ bị chuyển hướng hoặc từ chối. Tuyệt đối không dùng thông tin đăng nhập của tài khoản HoYoverse thật với máy chủ riêng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "私服为实验性功能，且违反 HoYoverse 的条款。游戏会在独立的 Wine 前缀中启动，其经由会话代理连接官方主机的请求会被重定向或拒绝。切勿在私服中使用真实的 HoYoverse 账号凭据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "私服為實驗性功能，且違反 HoYoverse 的條款。遊戲會在獨立的 Wine 前綴中啟動，其經由工作階段代理連線官方主機的要求會被重新導向或拒絕。切勿在私服中使用真實的 HoYoverse 帳號憑證。"
           }
         }
       }
@@ -50148,6 +51542,88 @@
         }
       }
     },
+    "Turning private server mode on asks for a risk acknowledgment first. Private server mode is off until you enable it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vor dem Einschalten des Modus für private Server musst du das Risiko bestätigen. Bis du ihn aktivierst, bleibt er ausgeschaltet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al activar el modo de servidor privado, primero se pide que aceptes el riesgo. Permanece desactivado hasta que lo actives."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’activation du mode serveur privé demande d’abord de reconnaître le risque. Il reste désactivé tant que vous ne l’activez pas."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mengaktifkan mode server privat memerlukan persetujuan risiko terlebih dahulu. Mode server privat mati sampai kamu mengaktifkannya."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライベートサーバーモードをオンにする前に、リスクの確認が必要です。有効にするまではオフのままです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프라이빗 서버 모드를 켜기 전에 위험 확인이 필요합니다. 활성화하기 전까지는 꺼져 있습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ao ativar o modo de servidor privado, primeiro é preciso reconhecer o risco. Ele fica desativado até você ativá-lo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перед включением режима приватного сервера нужно подтвердить риск. Пока вы его не включите, режим выключен."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การเปิดโหมดเซิร์ฟเวอร์ส่วนตัวต้องยอมรับความเสี่ยงก่อน โหมดนี้จะปิดอยู่จนกว่าคุณจะเปิดใช้งาน"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перед увімкненням режиму приватного сервера потрібно підтвердити ризик. Поки ви його не ввімкнете, режим вимкнено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi bật chế độ máy chủ riêng, bạn cần xác nhận rủi ro trước. Chế độ này tắt cho đến khi bạn bật."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启私服模式前需要先确认风险。启用之前，私服模式保持关闭。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟私服模式前需要先確認風險。啟用之前，私服模式保持關閉。"
+          }
+        }
+      }
+    },
     "Uninstall" : {
       "localizations" : {
         "de" : {
@@ -52777,6 +54253,88 @@
         }
       }
     },
+    "Use installed game" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installiertes Spiel verwenden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar el juego instalado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser le jeu installé"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gunakan game yang terpasang"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストール済みのゲームを使用"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치된 게임 사용"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar o jogo instalado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать установленную игру"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใช้เกมที่ติดตั้งไว้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використовувати встановлену гру"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng game đã cài đặt"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用已安装的游戏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用已安裝的遊戲"
+          }
+        }
+      }
+    },
     "Use this fork’s releases for app updates. Automatic updates become available after the fork’s update signing is configured." : {
       "localizations" : {
         "de" : {
@@ -52855,6 +54413,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用此分支的發佈版本來更新應用程式。設定此分支的更新簽章後，自動更新即可使用。"
+          }
+        }
+      }
+    },
+    "Uses an isolated Wine prefix. Connections the game makes through the session proxy to official Star Rail and HoYoverse domains go to the dispatch address or are refused; asset downloads from autopatchos.starrails.com and autopatchcn.bhsr.com pass through. Leave Local Server Folder empty to connect to an already-running local or remote server. Changes apply to the next launch. Never enter real HoYoverse account credentials." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwendet ein isoliertes Wine-Präfix. Verbindungen, die das Spiel über den Sitzungs-Proxy zu offiziellen Star Rail- und HoYoverse-Domains aufbaut, gehen an die Dispatch-Adresse oder werden abgelehnt; Downloads von autopatchos.starrails.com und autopatchcn.bhsr.com werden durchgelassen. Lass den lokalen Serverordner leer, um dich mit einem bereits laufenden lokalen oder entfernten Server zu verbinden. Änderungen gelten ab dem nächsten Start. Gib niemals echte Zugangsdaten eines HoYoverse-Kontos ein."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa un prefijo de Wine aislado. Las conexiones que el juego hace a través del proxy de la sesión a dominios oficiales de Star Rail y HoYoverse van a la dirección de dispatch o se rechazan; las descargas desde autopatchos.starrails.com y autopatchcn.bhsr.com pasan sin cambios. Deja vacía la carpeta del servidor local para conectarte a un servidor local o remoto que ya esté en marcha. Los cambios se aplican en el siguiente inicio. No introduzcas nunca las credenciales de una cuenta real de HoYoverse."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilise un préfixe Wine isolé. Les connexions que le jeu établit via le proxy de session vers les domaines officiels de Star Rail et de HoYoverse vont à l’adresse de dispatch ou sont refusées ; les téléchargements depuis autopatchos.starrails.com et autopatchcn.bhsr.com passent. Laissez le dossier du serveur local vide pour vous connecter à un serveur local ou distant déjà lancé. Les modifications s’appliquent au prochain lancement. Ne saisissez jamais les identifiants d’un véritable compte HoYoverse."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menggunakan prefix Wine terpisah. Koneksi yang dibuat game melalui proxy sesi ke domain resmi Star Rail dan HoYoverse diarahkan ke alamat dispatch atau ditolak; unduhan dari autopatchos.starrails.com dan autopatchcn.bhsr.com tetap diteruskan. Biarkan Folder Server Lokal kosong untuk terhubung ke server lokal atau jarak jauh yang sudah berjalan. Perubahan berlaku pada peluncuran berikutnya. Jangan pernah memasukkan kredensial akun HoYoverse asli."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "専用のWineプレフィックスを使用します。ゲームがセッションプロキシを経由して公式のスターレイルおよびHoYoverseドメインに接続すると、その接続はディスパッチアドレスに送られるか拒否されます。autopatchos.starrails.comとautopatchcn.bhsr.comからのダウンロードはそのまま通過します。すでに起動しているローカルまたはリモートのサーバーに接続するには、ローカルサーバーのフォルダを空のままにしてください。変更は次回の起動から適用されます。実際のHoYoverseアカウント情報は絶対に入力しないでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "별도의 Wine 접두사를 사용합니다. 게임이 세션 프록시를 통해 공식 스타레일 및 HoYoverse 도메인에 연결하면 디스패치 주소로 보내지거나 거부됩니다. autopatchos.starrails.com 및 autopatchcn.bhsr.com의 다운로드는 그대로 통과합니다. 이미 실행 중인 로컬 또는 원격 서버에 연결하려면 로컬 서버 폴더를 비워 두세요. 변경 사항은 다음 실행부터 적용됩니다. 실제 HoYoverse 계정 정보는 절대 입력하지 마세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa um prefixo isolado do Wine. As conexões que o jogo faz pelo proxy da sessão com domínios oficiais de Star Rail e da HoYoverse vão para o endereço de dispatch ou são recusadas; os downloads de autopatchos.starrails.com e autopatchcn.bhsr.com passam normalmente. Deixe a pasta do servidor local vazia para se conectar a um servidor local ou remoto que já esteja em execução. As alterações valem a partir da próxima inicialização. Nunca insira as credenciais de uma conta real da HoYoverse."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Используется изолированный префикс Wine. Подключения, которые игра выполняет через прокси сеанса к официальным доменам Star Rail и HoYoverse, направляются на адрес dispatch или отклоняются; загрузки с autopatchos.starrails.com и autopatchcn.bhsr.com проходят без изменений. Оставьте папку локального сервера пустой, чтобы подключиться к уже запущенному локальному или удалённому серверу. Изменения вступают в силу при следующем запуске. Никогда не вводите данные настоящей учётной записи HoYoverse."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใช้ Wine Prefix ที่แยกต่างหาก การเชื่อมต่อที่เกมทำผ่านพร็อกซีของเซสชันไปยังโดเมนทางการของ Star Rail และ HoYoverse จะถูกส่งไปยังที่อยู่ dispatch หรือถูกปฏิเสธ ส่วนการดาวน์โหลดจาก autopatchos.starrails.com และ autopatchcn.bhsr.com จะผ่านไปตามปกติ เว้นโฟลเดอร์เซิร์ฟเวอร์ภายในเครื่องว่างไว้เพื่อเชื่อมต่อกับเซิร์ฟเวอร์ภายในเครื่องหรือระยะไกลที่ทำงานอยู่แล้ว การเปลี่ยนแปลงจะมีผลในการเปิดครั้งถัดไป ห้ามป้อนข้อมูลเข้าสู่ระบบของบัญชี HoYoverse จริง"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використовується ізольований префікс Wine. Підключення, які гра виконує через проксі сеансу до офіційних доменів Star Rail і HoYoverse, спрямовуються на адресу dispatch або відхиляються; завантаження з autopatchos.starrails.com і autopatchcn.bhsr.com проходять без змін. Залиште папку локального сервера порожньою, щоб підключитися до вже запущеного локального або віддаленого сервера. Зміни набувають чинності під час наступного запуску. Ніколи не вводьте дані справжнього облікового запису HoYoverse."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sử dụng một prefix Wine riêng biệt. Các kết nối mà trò chơi thực hiện qua proxy của phiên tới các tên miền chính thức của Star Rail và HoYoverse sẽ được gửi tới địa chỉ dispatch hoặc bị từ chối; các lượt tải xuống từ autopatchos.starrails.com và autopatchcn.bhsr.com vẫn được cho qua. Để trống Thư mục máy chủ cục bộ để kết nối với một máy chủ cục bộ hoặc từ xa đang chạy sẵn. Thay đổi có hiệu lực từ lần khởi chạy tiếp theo. Tuyệt đối không nhập thông tin đăng nhập của tài khoản HoYoverse thật."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用独立的 Wine 前缀。游戏经由会话代理连接星穹铁道和 HoYoverse 官方域名的请求会被发往 Dispatch 地址或被拒绝；来自 autopatchos.starrails.com 和 autopatchcn.bhsr.com 的资源下载会照常通过。若要连接已在运行的本地或远程服务器，请将“本地服务器文件夹”留空。更改将在下次启动时生效。切勿输入真实的 HoYoverse 账号凭据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用獨立的 Wine 前綴。遊戲經由工作階段代理連線星穹鐵道和 HoYoverse 官方網域的要求會被送往 Dispatch 位址或被拒絕；來自 autopatchos.starrails.com 和 autopatchcn.bhsr.com 的資源下載會照常通過。若要連線已在執行的本機或遠端伺服器，請將「本機伺服器資料夾」留空。變更會在下次啟動時生效。切勿輸入真實的 HoYoverse 帳號憑證。"
           }
         }
       }
