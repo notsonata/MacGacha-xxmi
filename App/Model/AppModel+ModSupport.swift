@@ -17,8 +17,8 @@ enum ModSupportViewState: Equatable {
 }
 
 @MainActor extension AppModel {
-    /// Global Star Rail is the verified profile. Global Zenless Zone Zero uses
-    /// the same D3DMetal/D3D11 candidate experimentally. Each game has its own
+    /// Global Star Rail and Global Zenless Zone Zero are the working profiles, on
+    /// the same D3DMetal/D3D11 runtime bundle. Each game has its own
     /// profile and storage.
     nonisolated static func supportsModSupport(gameID: String) -> Bool {
         ModSupportProfile.find(gameID: gameID) != nil

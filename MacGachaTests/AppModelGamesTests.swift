@@ -16,6 +16,193 @@ import Launch
 
 @Suite(.serialized) @MainActor
 struct AppModelGamesTests {
+    @Test(.timeLimit(.minutes(1)), arguments: ["success", "off", "cancelPlay", "pause", "quiet", "failure", "changed",
+        "differentBuild", "differentFolder", "setup", "queue", "otherPlay"])
+    func playAfterUpdateIsBoundToOneExplicitSuccessfulUpdate(scenario: String) async throws {
+        let id = "genshin", launches = LocationLaunchSpy()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let drain = GameReadGate()
+        drain.release()
+        let (model, fake, _) = try gameFixture(fake: FakeGameServices(idleDrain: drain), launches: launches,
+            foreground: { true }, home: root)
+        defer { fake.finish(); try? FileManager.default.removeItem(at: root) }
+        fake.setStatus(.updateAvailable(from: "1.0", to: "2.0"), for: id)
+        fake.setStatus(.installed(tag: "1.0"), for: "zzz")
+        model.debugLaunchRuntimesReady = true
+        await model.start()
+        if scenario != "off" {
+            model.setPlayAfterUpdate(true, for: id)
+            #expect(model.updatePlay?.gameID == id)
+        }
+        if scenario == "queue" {
+            model.updateQueue.entries = [.init(id: id, source: model.gameRecord(id), automatic: true)]
+            model.beginQueuedGame(id)
+        } else { model.updateGame(id) }
+        let update = try #require(model.gameTask)
+        var opened = fake.opened.stream.makeAsyncIterator()
+        _ = await opened.next()
+        if scenario == "cancelPlay" {
+            model.setPlayAfterUpdate(false, for: id)
+            #expect(model.gameOperation?.id == id && !update.isCancelled)
+        } else if scenario == "changed" {
+            // Changing away and back also revokes the one-shot request.
+            var settings = model.launchSettings(for: id)
+            settings.profileSlot = 2
+            try model.saveLaunchSettings(settings, for: id)
+            #expect(model.updatePlay == nil)
+            settings.profileSlot = 1
+            try model.saveLaunchSettings(settings, for: id)
+            await model.settingsWriteTask?.value
+        } else if scenario == "otherPlay" {
+            model.play("zzz")
+            #expect(model.updatePlay == nil)
+            await model.launchTasks["zzz"]?.value
+        } else if scenario == "differentFolder" {
+            fake.setLocation(URL(fileURLWithPath: "/inert/another"), for: id)
+        } else if scenario == "setup" { model.debugLaunchRuntimesReady = false }
+        fake.setStatus(.installed(tag: scenario == "differentBuild" ? "3.0" : "2.0"), for: id)
+        switch scenario {
+        case "pause": model.pauseGame(id)
+        case "quiet": break
+        case "failure": fake.fail(.transport("injected"))
+        default: fake.emit(.phase(.completed))
+        }
+        fake.finish()
+        await update.value
+        await model.launchTasks[id]?.value
+        #expect(model.updatePlay == nil)
+        #expect(launches.count == (["success", "otherPlay"].contains(scenario) ? 1 : 0))
+        if scenario == "success" {
+            #expect(launches.lastRecord?.installed?.tag == "2.0")
+            #expect(drain.entered)
+            #expect(launches.lastProfile == .afterUpdate(.primary))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["background", "locked", "denied", "stale", "cancelled", "revoked", "region", "anotherUpdate", "newRelease"])
+    func backgroundUpdateRequiresOneCurrentAuthenticatedPlayAction(scenario: String) async throws {
+        let id = "genshin", launches = LocationLaunchSpy(), center = TestGameNotificationCenter()
+        let session = UpdatePlaySession()
+        let (model, fake, _) = try gameFixture(launches: launches, notifications: center,
+            foreground: { session.foreground }, unlocked: { session.unlocked })
+        defer { fake.finish() }
+        fake.setStatus(.updateAvailable(from: "1.0", to: "2.0"), for: id)
+        model.debugLaunchRuntimesReady = true
+        center.authorization = scenario == "denied" ? .denied : .allowed
+        fake.setStatus(.updateAvailable(from: "1.0", to: "3.0"), for: "zzz")
+        await model.start()
+        model.setPlayAfterUpdate(true, for: id)
+        model.updateGame(id)
+        let update = try #require(model.gameTask)
+        var opened = fake.opened.stream.makeAsyncIterator()
+        _ = await opened.next()
+        session.foreground = scenario == "locked"; session.unlocked = scenario != "locked"
+        if scenario == "region" {
+            model.regionLoadingEnabled = false
+            model.region = .mainlandChina
+        }
+        fake.setStatus(.installed(tag: "2.0"), for: id)
+        fake.emit(.phase(.completed)); fake.finish()
+        await update.value
+        await model.notificationTask?.value
+        #expect(launches.count == 0 && model.launchSlotOwner == nil)
+        #expect(model.updatePlay?.isReady == true)
+        if scenario == "denied" {
+            #expect(center.delivered.isEmpty)
+            return
+        }
+        let alert = try #require(center.delivered.last)
+        #expect(alert.kind == .updateFinished && alert.offersPlay)
+        #expect(!alert.body.contains("Profile"))
+        session.foreground = true; session.unlocked = true
+        if scenario == "newRelease" {
+            model.setGameState(id, GameState(status: .updateAvailable(from: "2.0", to: "3.0")))
+            #expect(model.updatePlay == nil)
+            #expect(model.canOfferPlayAfterUpdate(id))
+            center.onPlay?(id, alert.id)
+            #expect(launches.count == 0)
+            return
+        }
+        if scenario == "anotherUpdate" {
+            #expect(model.canOfferPlayAfterUpdate("zzz"))
+            model.setPlayAfterUpdate(true, for: "zzz")
+            center.onPlay?(id, alert.id)
+            #expect(model.updatePlay?.gameID == "zzz")
+            #expect(model.updatePlay?.phase == .armed)
+            #expect(launches.count == 0)
+            return
+        }
+        if scenario == "region" {
+            #expect(model.region == .mainlandChina)
+            let ready = try #require(model.updatePlay)
+            model.revealUpdatedGame(ready)
+            #expect(model.region == .global)
+            #expect(model.updatePlay == ready && launches.count == 0)
+            model.region = .mainlandChina
+            center.onPlay?(id, alert.id)
+            await model.launchTasks[id]?.value
+            #expect(model.region == .global)
+            #expect(launches.count == 1)
+            return
+        }
+        if scenario == "revoked" {
+            model.markGameRecordUnread(id)
+            #expect(model.updatePlay == nil)
+            return
+        }
+        center.onResponse?(id)
+        #expect(model.launchSlotOwner == nil)
+        center.onPlay?(id, UUID().uuidString)
+        #expect(model.launchSlotOwner == nil)
+        if scenario == "cancelled" { model.setPlayAfterUpdate(false, for: id) }
+        if scenario == "stale" { fake.setStatus(.installed(tag: "3.0"), for: id) }
+        center.onPlay?(id, alert.id)
+        await model.launchTasks[id]?.value
+        center.onPlay?(id, alert.id)
+        await model.launchTasks[id]?.value
+        #expect(launches.count == (["stale", "cancelled"].contains(scenario) ? 0 : 1))
+        #expect(model.updatePlay == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func leavingDuringUpdatePlayPreflightKeepsTheReadyGame() async throws {
+        let id = "genshin", launches = LocationLaunchSpy(), center = TestGameNotificationCenter()
+        let session = UpdatePlaySession(), reserved = LaunchReservationProbe()
+        let (model, fake, _) = try gameFixture(launches: launches, notifications: center,
+            foreground: {
+                // The player leaves once Play has reserved the launch.
+                if reserved.model?.launchSlotOwner != nil { session.foreground = false }
+                return session.foreground
+            }, unlocked: { session.unlocked })
+        defer { fake.finish() }
+        reserved.model = model
+        fake.setStatus(.updateAvailable(from: "1.0", to: "2.0"), for: id)
+        model.debugLaunchRuntimesReady = true
+        center.authorization = .allowed
+        await model.start()
+        model.setPlayAfterUpdate(true, for: id)
+        model.updateGame(id)
+        let update = try #require(model.gameTask)
+        var opened = fake.opened.stream.makeAsyncIterator()
+        _ = await opened.next()
+        fake.setStatus(.installed(tag: "2.0"), for: id)
+        fake.emit(.phase(.completed)); fake.finish()
+        await update.value
+        await model.launchTasks[id]?.value
+        await model.notificationTask?.value
+        #expect(launches.count == 0 && model.launchSlotOwner == nil)
+        let ready = try #require(model.updatePlay)
+        #expect(ready.isReady)
+        let alert = try #require(center.delivered.last)
+        #expect(alert.offersPlay && alert.id == ready.id.uuidString)
+        reserved.model = nil
+        session.foreground = true
+        center.onPlay?(id, alert.id)
+        await model.launchTasks[id]?.value
+        #expect(launches.count == 1)
+        #expect(model.updatePlay == nil)
+    }
+
     @Test(arguments: [false, true])
     func unreadableInstalledRecordDoesNotOfferPlayOrLaunchDetails(failDuringRefresh: Bool) async throws {
         let id = "genshin", launches = LocationLaunchSpy()
@@ -356,6 +543,28 @@ struct AppModelGamesTests {
         model.retrySuccessfulLaunch(id); model.playFromDock(id); model.play(id)
         #expect(model.launchTasks[id] == nil && model.launchSlotOwner == nil)
         #expect(model.launchFailures[id] == previous && launches.count == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func installationCandidateStartsOrdinaryAdoptWithDefaultVoice() async throws {
+        let (model, fake, _) = try gameFixture()
+        defer { fake.finish() }
+        await model.start()
+        let folder = URL(fileURLWithPath: "/inert/Discovered/Genshin")
+        let candidate = InstallationCandidate(gameID: "genshin", folder: folder,
+            source: .whisky, version: "7.2.0")
+        var opened = fake.opened.stream.makeAsyncIterator()
+
+        model.adoptGame(candidate)
+        let worker = try #require(model.gameTask)
+        _ = await opened.next()
+
+        let call = try #require(fake.calls.last)
+        #expect(call.action == "adopt")
+        #expect(call.id == "genshin")
+        #expect(call.folder == folder)
+        #expect(call.voices == ["en-us"])
+        worker.cancel()
+        await worker.value
     }
 
     @Test(arguments: ["update", "resume", "verify", "uninstall", "move", "adopt", "voices"])
@@ -945,6 +1154,30 @@ struct AppModelGamesTests {
         #expect(model.lastError == String(localized: "A drive was disconnected before the move finished cleaning up. Reconnect the drive to finish cleanup."))
         #expect(model.gameRecord("genshin")?.installPath == moved)
         #expect(model.gameLocationPauseReason(for: "genshin") == nil)
+        #expect(model.moveCompletion == nil)
+    }
+
+    @Test(arguments: [false, true]) func completedMoveIsConfirmedOnceWithItsNewFolder(retained: Bool) async throws {
+        let (model, fake, _) = try gameFixture()
+        fake.setStatus(.installed(tag: "1.0"), for: "genshin")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let old = temp.appendingPathComponent("old")
+        if retained { try ContainedFileSystem(root: temp).createDirectory(at: SafeRelativePath("old")) }
+        fake.setLocation(old, for: "genshin")
+        await model.start()
+        let folder = URL(fileURLWithPath: "/Volumes/Destination")
+        model.moveGame("genshin", to: folder)
+        let task = try #require(model.gameTask)
+        var opened = fake.opened.stream.makeAsyncIterator(); _ = await opened.next()
+        #expect(model.moveCompletion == nil)
+        let moved = folder.appendingPathComponent(GameDefinition.all[0].defaultInstallDirectoryName)
+        fake.setLocation(moved, for: "genshin")
+        fake.emit(.phase(.completed)); fake.finish()
+        await task.value
+        #expect(model.moveCompletion?.gameID == "genshin")
+        #expect(model.moveCompletion?.folder == moved)
+        #expect(model.moveCompletion?.originalFolder == (retained ? old : nil))
     }
 
     @Test func moveUsesGameReservationAndRefusesLanguageRestart() async throws {
@@ -1665,12 +1898,280 @@ struct AppModelGamesTests {
     }
 }
 
+@Suite(.serialized, .timeLimit(.minutes(1))) @MainActor
+struct GameMoveSuggestionTests {
+    private let id = "genshin"
+    private let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    private let suite = "GameMoveSuggestionTests." + UUID().uuidString
+
+    private func fixture(probe: any GameLocationProbing = SystemGameLocationProbe()) throws -> (AppModel, FakeGameServices) {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(Region.global.rawValue, forKey: "region")
+        let (model, fake, _) = try gameFixture(defaults: defaults, home: home, probe: probe)
+        return (model, fake)
+    }
+
+    private func cleanUp() {
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: home)
+    }
+
+    private func record(inode: UInt64 = 1, folder: String = "CrossOver/Bottles/Test/Game") throws -> GameRecord {
+        GameRecord(installPath: home.appendingPathComponent("Library/Application Support").appendingPathComponent(folder),
+            ownership: .adopted, executable: try SafeRelativePath("Game.exe"),
+            installed: InstalledBuild(tag: "1", buildID: "test", categories: [], voices: []),
+            installIdentity: FileSystemIdentity(volumeUUID: nil, device: 1, inode: inode))
+    }
+
+    private func run(_ model: AppModel, _ fake: FakeGameServices, _ record: GameRecord, action: String = "adopt", id: String = "genshin") async throws {
+        var opened = fake.opened.stream.makeAsyncIterator()
+        if action == "install" { model.installGame(id, voices: [], at: record.installPath, approved: true) }
+        else { model.adoptGame(id, folder: record.installPath, voices: []) }
+        let task = try #require(model.gameTask)
+        _ = await opened.next()
+        fake.setRecord(record, for: id)
+        fake.setStatus(.installed(tag: "1"), for: id)
+        switch action {
+        case "failed": fake.fail(.io("fixture"))
+        case "cancelled": fake.fail(.cancelled)
+        case "exhausted": fake.finish()
+        default: fake.emit(.phase(.completed)); fake.finish()
+        }
+        await task.value
+    }
+
+    @Test func postponedKeysSkipOnlyTheSameEditionAndInstallation() async throws {
+        defer { cleanUp() }
+        let (model, fake) = try fixture()
+        await model.start()
+        try await run(model, fake, record())
+        try await run(model, fake, record(inode: 2, folder: "Yaagl/StarRail"), id: "starrail")
+        let first = try #require(model.presentableMoveSuggestion)
+        #expect(first.gameID == id)
+        let second = try #require(model.presentableMoveSuggestion(excluding: [first.key]))
+        #expect(second.gameID == "starrail")
+        #expect(model.presentableMoveSuggestion(excluding: [first.key, second.key]) == nil)
+        try await run(model, fake, record(inode: 3))
+        let replacement = try #require(model.presentableMoveSuggestion(excluding: [first.key]))
+        #expect(replacement.gameID == id)
+        #expect(replacement.key != first.key)
+        #expect(await model.acceptMoveSuggestion(first) == .stale)
+        #expect(model.moveSuggestion(for: id) == replacement)
+        #expect(!fake.calls.contains { $0.action == "move" })
+        // Declining the dialog's old offer must not decline the replacement.
+        model.declineMoveSuggestion(first)
+        #expect(model.moveSuggestion(for: id) == replacement)
+        model.declineMoveSuggestion(replacement)
+        #expect(model.moveSuggestion(for: id) == nil)
+        #expect(await model.acceptMoveSuggestion(id) == .unavailable)
+    }
+
+    @Test(arguments: [false, true])
+    func disconnectedDestinationDoesNotCreateFolders(leafLink: Bool) async throws {
+        final class Disconnected: GameLocationProbing {
+            let seen = Mutex<URL?>(nil)
+            func requireAvailable(at root: URL) throws {
+                seen.withLock { $0 = root }
+                if root.path.hasSuffix("/Mount/Missing/Games") { throw LauncherError.installVolumeUnavailable }
+            }
+        }
+        defer { cleanUp() }
+        let probe = Disconnected()
+        let (model, fake) = try fixture(probe: probe)
+        await model.start()
+        try await run(model, fake, record())
+        let mount = home.appendingPathComponent("Mount")
+        try ContainedFileSystem(root: home).createDirectory(at: SafeRelativePath("Mount"))
+        let alias = home.appendingPathComponent("Alias")
+        let target = mount.appendingPathComponent("Missing/Games")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: leafLink ? target : mount)
+        model.setInstallRoot(leafLink ? alias : alias.appendingPathComponent("Missing/Games"))
+        #expect(await model.acceptMoveSuggestion(id) == .unavailable)
+        let seen = try #require(probe.seen.withLock { $0 })
+        #expect(seen.path.hasSuffix("/Mount/Missing/Games"))
+        #expect(try ContainedFileSystem(root: mount).itemType(at: SafeRelativePath("Missing")) == nil)
+        #expect(model.moveSuggestion(for: id) != nil)
+        #expect(fake.calls.map(\.action) == ["adopt"])
+    }
+
+    @Test func pendingSurvivesRestartAndDeclineBindsToIdentity() async throws {
+        defer { cleanUp() }
+        let (model, fake) = try fixture(), original = try record()
+        await model.start()
+        try await run(model, fake, original)
+        let suggestion = try #require(model.presentableMoveSuggestion)
+        #expect(suggestion.gameID == id && suggestion.host == .crossOver)
+        #expect(suggestion.installPath == original.installPath)
+        #expect(suggestion.destination == model.installRoot)
+        let (restored, services) = try fixture()
+        services.setRecord(original, for: id)
+        services.setStatus(.installed(tag: "1"), for: id)
+        await restored.start()
+        #expect(restored.presentableMoveSuggestion == suggestion)
+        restored.declineMoveSuggestion(id)
+        #expect(restored.moveSuggestion(for: id) == nil)
+        let (next, fresh) = try fixture()
+        await next.start()
+        try await run(next, fresh, original)
+        #expect(next.moveSuggestion(for: id) == nil)
+        try await run(next, fresh, record(inode: 2))
+        #expect(next.moveSuggestion(for: id)?.host == .crossOver)
+    }
+
+    @Test(arguments: ["install", "failed", "cancelled", "exhausted", "startup", "outside"])
+    func onlyCompletedAdoptionOffersMove(action: String) async throws {
+        defer { cleanUp() }
+        let (model, fake) = try fixture()
+        var original = try record()
+        if action == "startup" { fake.setRecord(original, for: id) }
+        if action == "outside" { original.installPath = home.appendingPathComponent("Games/Game") }
+        await model.start()
+        if action != "startup" { try await run(model, fake, original, action: action) }
+        #expect(model.moveSuggestion(for: id) == nil)
+        #expect(UserDefaults(suiteName: suite)?.data(forKey: "gameMoveSuggestions.v1") == nil)
+    }
+
+    @Test func presentationFollowsRegionAndAcceptanceRechecksTheRecord() async throws {
+        defer { cleanUp() }
+        let (model, fake) = try fixture()
+        await model.start()
+        try await run(model, fake, record())
+        model.regionLoadingEnabled = false
+        model.region = .mainlandChina
+        #expect(model.presentableMoveSuggestion == nil)
+        model.region = .global
+        try #require(model.presentableMoveSuggestion?.gameID == id)
+        fake.setRecord(try record(inode: 2), for: id)
+        #expect(await model.acceptMoveSuggestion(id) == .stale)
+        #expect(model.moveSuggestion(for: id) == nil)
+        #expect(fake.calls.map(\.action) == ["adopt"])
+    }
+
+    @Test(arguments: ["path", "identity", "gone", "uninstall"])
+    func changedRecordDropsPendingSuggestion(change: String) async throws {
+        defer { cleanUp() }
+        let (model, fake) = try fixture(), original = try record()
+        await model.start()
+        try await run(model, fake, original)
+        try #require(model.moveSuggestion(for: id) != nil)
+        var changed = original
+        if change == "path" { changed.installPath = try record(folder: "Yaagl/Game").installPath }
+        if change == "identity" { changed.installIdentity = try record(inode: 2).installIdentity }
+        if change == "uninstall" { changed.uninstalling = true }
+        model.setGameRecord(id, change == "gone" ? nil : changed)
+        #expect(model.moveSuggestion(for: id) == nil)
+        let (next, services) = try fixture()
+        services.setRecord(original, for: id)
+        await next.start()
+        #expect(next.moveSuggestion(for: id) == nil)
+    }
+
+    @Test func recheckDistinguishesUnreadableAndRetargetedAncestors() async throws {
+        defer { cleanUp() }
+        let (model, fake) = try fixture()
+        let support = home.appendingPathComponent("Library/Application Support")
+        let alias = home.appendingPathComponent("Bottle")
+        let fm = FileManager.default
+        func point(to target: URL) throws {
+            try fm.removeItem(at: alias)
+            try fm.createSymbolicLink(at: alias, withDestinationURL: target)
+        }
+        try ContainedFileSystem(root: support).createDirectory(at: SafeRelativePath("CrossOver/Bottles/Test"))
+        try fm.createSymbolicLink(at: alias, withDestinationURL: support.appendingPathComponent("CrossOver/Bottles/Test"))
+        var original = try record()
+        original.installPath = alias.appendingPathComponent("Game")
+        await model.start()
+        try await run(model, fake, original)
+        try #require(model.moveSuggestion(for: id)?.host == .crossOver)
+        try point(to: alias)
+        model.setGameRecord(id, original)
+        await model.moveSuggestionChecks[id]?.value
+        #expect(model.moveSuggestion(for: id) == nil)
+        #expect(await model.acceptMoveSuggestion(id) == .unavailable)
+        try point(to: support.appendingPathComponent("Yaagl"))
+        let (next, services) = try fixture()
+        services.setRecord(original, for: id)
+        services.setStatus(.installed(tag: "1"), for: id)
+        await next.start()
+        try #require(next.moveSuggestion(for: id)?.host == .yaagl)
+        try point(to: support.appendingPathComponent("CrossOver/Bottles/Test"))
+        #expect(await next.acceptMoveSuggestion(id) == .stale)
+        #expect(next.moveSuggestion(for: id) == nil)
+        #expect(next.moveSuggestionHistory.pending[id] == nil)
+        try await run(next, services, original)
+        try #require(next.moveSuggestion(for: id)?.host == .crossOver)
+        try point(to: home.appendingPathComponent("Games"))
+        next.setGameRecord(id, original)
+        await next.moveSuggestionChecks[id]?.value
+        #expect(next.moveSuggestion(for: id) == nil)
+        #expect(services.calls.map(\.action) == ["adopt"])
+    }
+
+    /// The fork refuses to carry a relocated mod library along with a game, also
+    /// before any mods panel has loaded where that library is.
+    @Test func suggestedMoveRefusesAGameFolderHoldingAModLibrary() async throws {
+        defer { cleanUp() }
+        let (model, fake) = try fixture()
+        await model.start()
+        let original = try record()
+        try FileManager.default.createDirectory(at: original.installPath, withIntermediateDirectories: true)
+        try await #require(model.modSupportStores["zzz"]).moveModsDirectory(to: original.installPath.appendingPathComponent("Mods"))
+        try await run(model, fake, original)
+        try #require(model.moveSuggestion(for: id) != nil)
+        #expect(model.modSupportSnapshots["zzz"] == nil)
+        #expect(await model.acceptMoveSuggestion(id) == .modLibrary)
+        #expect(model.lastError != nil)
+        #expect(!fake.calls.contains { $0.action == "move" })
+        #expect(MoveSuggestionFailure(.modLibrary, gameID: id) == nil)
+        #expect(model.moveSuggestion(for: id) != nil)
+    }
+
+    @Test func busyAndCollisionKeepOfferThenAcceptUsesOrdinaryMove() async throws {
+        defer { cleanUp() }
+        let (model, fake) = try fixture()
+        await model.start()
+        try await run(model, fake, record())
+        model.gameMoveRecoveryReservation = true
+        #expect(model.presentableMoveSuggestion == nil)
+        #expect(await model.acceptMoveSuggestion(id) == .busy)
+        model.gameMoveRecoveryReservation = false
+        model.liveLaunchGames.insert(id)
+        #expect(await model.acceptMoveSuggestion(id) == .playing)
+        model.liveLaunchGames.remove(id)
+        let name = try #require(GameDefinition.find(id)).defaultInstallDirectoryName
+        try ContainedFileSystem(root: model.installRoot).createDirectory(at: SafeRelativePath(name))
+        #expect(await model.acceptMoveSuggestion(id) == .destinationExists)
+        #expect(model.presentableMoveSuggestion != nil)
+        let link = home.appendingPathComponent("Alias")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: home.appendingPathComponent("Games"))
+        model.setInstallRoot(link.appendingPathComponent("New Games", isDirectory: true))
+        var opened = fake.opened.stream.makeAsyncIterator()
+        #expect(await model.acceptMoveSuggestion(id) == .started)
+        #expect(model.moveSuggestion(for: id) == nil)
+        let task = try #require(model.gameTask)
+        _ = await opened.next()
+        let destination = try GameRecordRules.resolvedInstallLocation(model.installRoot)
+        #expect(fake.calls.last?.action == "move")
+        #expect(fake.calls.last?.id == id)
+        #expect(fake.calls.last?.folder?.path == destination.path)
+        #expect(destination.path.hasSuffix("/Games/New Games"))
+        fake.emit(.phase(.completed)); fake.finish()
+        await task.value
+    }
+}
+
 private let gameLocation = URL(fileURLWithPath: "/inert/Games/Genshin")
-@MainActor private func gameFixture(fake: FakeGameServices = FakeGameServices(), purgeable: any PurgeableSpaceProbe = GamePurgeableProbe(bytes: nil), volumeEvents: any VolumeEventSource = TestVolumeEventSource(), launches: any LaunchServices = PreviewLaunchServices(), notifications: any GameNotificationCenter = EmptyGameNotificationCenter(), hidden: Bool = false) throws -> (AppModel, FakeGameServices, GameTestClock) {
+@MainActor private final class UpdatePlaySession {
+    var foreground = true
+    var unlocked = true
+}
+
+@MainActor private func gameFixture(fake: FakeGameServices = FakeGameServices(), purgeable: any PurgeableSpaceProbe = GamePurgeableProbe(bytes: nil), volumeEvents: any VolumeEventSource = TestVolumeEventSource(), launches: any LaunchServices = PreviewLaunchServices(), notifications: any GameNotificationCenter = EmptyGameNotificationCenter(),
+    foreground: @escaping @MainActor () -> Bool = { false }, unlocked: @escaping @MainActor () -> Bool = { true }, hidden: Bool = false, defaults: UserDefaults? = nil, home: URL? = nil, probe: any GameLocationProbing = SystemGameLocationProbe()) throws -> (AppModel, FakeGameServices, GameTestClock) {
     let clock = GameTestClock()
-    let model = AppModel(paths: AppPaths(root: URL(fileURLWithPath: "/inert/AppSupport")),
-        manifest: try RuntimeManifest(components: []), services: PreviewRuntimeServices(), defaults: nil,
-        gameServices: fake, volumeEvents: volumeEvents, purgeable: purgeable, launchServices: launches, notifications: notifications, notificationIsFrontmost: { false }, now: { clock.time },
+    let model = AppModel(paths: AppPaths(root: home?.appendingPathComponent("AppSupport") ?? URL(fileURLWithPath: "/inert/AppSupport")),
+        manifest: try RuntimeManifest(components: []), services: PreviewRuntimeServices(), defaults: defaults, home: home ?? FileManager.default.homeDirectoryForCurrentUser, moveDestinationProbe: probe,
+        gameServices: fake, volumeEvents: volumeEvents, purgeable: purgeable, launchServices: launches, notifications: notifications, notificationIsFrontmost: foreground, isUserSessionUnlocked: unlocked, now: { clock.time },
         launchArguments: hidden ? [GameShortcut.launchArgument] : [])
     return (model, fake, clock)
 }
@@ -1690,6 +2191,7 @@ private struct GameCall: Sendable, Equatable {
     let action: String, id: String
     var approved: Bool? = nil
     var voices: Set<String> = []
+    var folder: URL? = nil
 }
 private final class FakeGameServices: GameServices, Sendable {
     let opened = AsyncStream<Void>.makeStream()
@@ -1840,7 +2342,7 @@ private final class FakeGameServices: GameServices, Sendable {
         open(GameCall(action: "install", id: id, approved: approved, voices: voices), kind: .install)
     }
     func adopt(_ id: String, folder: URL, voices: Set<String>) async -> AsyncThrowingStream<OperationEvent, any Error> {
-        open(GameCall(action: "adopt", id: id, voices: voices), kind: .adopt)
+        open(GameCall(action: "adopt", id: id, voices: voices, folder: folder), kind: .adopt)
     }
     func update(_ id: String, approved: Bool) async -> AsyncThrowingStream<OperationEvent, any Error> {
         open(GameCall(action: "update", id: id, approved: approved), kind: .update)
@@ -1855,7 +2357,7 @@ private final class FakeGameServices: GameServices, Sendable {
         open(GameCall(action: "voices", id: id, voices: voices), kind: .voices)
     }
     func move(_ id: String, to folder: URL) async -> GameEventStream {
-        open(GameCall(action: "move", id: id), kind: .repair)
+        open(GameCall(action: "move", id: id, folder: folder), kind: .repair)
     }
     func uninstall(_ id: String) async throws {
         state.withLock { $0.calls.append(GameCall(action: "uninstall", id: id)); $0.statuses[id] = .notInstalled }
@@ -1987,6 +2489,8 @@ private struct GameAllocationFailureOps: FileOps {
 
 private final class LocationLaunchSpy: LaunchServices, Sendable {
     private let launches = Mutex<[GameRecord]>([])
+    private let selected = Mutex<LaunchProfileChoice?>(nil)
+    var lastProfile: LaunchProfileChoice? { selected.withLock { $0 } }
     private let events: @Sendable () -> [LaunchEvent]
     private let startupError: LauncherError?
     init(startupError: LauncherError? = nil, events: @escaping @Sendable () -> [LaunchEvent] = { [] }) {
@@ -1998,7 +2502,8 @@ private final class LocationLaunchSpy: LaunchServices, Sendable {
         if let startupError { throw startupError }
         return [:]
     }
-    func launch(game: GameDefinition, record: GameRecord) async throws -> AsyncStream<LaunchEvent> {
+    func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice = .current) async throws -> AsyncStream<LaunchEvent> {
+        selected.withLock { $0 = profile }
         launches.withLock { $0.append(record) }
         let events = events()
         return AsyncStream { continuation in events.forEach { continuation.yield($0) }; continuation.finish() }
@@ -2015,4 +2520,8 @@ private final class LocationLaunchSpy: LaunchServices, Sendable {
 @MainActor private final class RecordingDockIndicator: DockStartingIndicating {
     var states: [Bool] = []
     func setStarting(_ starting: Bool) { states.append(starting) }
+}
+
+@MainActor private final class LaunchReservationProbe {
+    weak var model: AppModel?
 }

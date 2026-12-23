@@ -32,20 +32,13 @@ struct DependenciesView: View {
                     .animation(.smooth(duration: 0.2), value: category)
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    Picker("Category", selection: $category) {
-                        ForEach(RuntimeCategory.allCases, id: \.self) { item in
-                            Text(item.title).tag(item)
-                        }
+                    MaintenanceTabs(selection: $category, items: RuntimeCategory.allCases, compact: true) { item in
+                        Text(item.title)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    .padding(.bottom, 12)
                 }
             }
         }
-        .navigationTitle("Dependencies")
         #if DEBUG
         .onAppear {
             if let name = UserDefaults.standard.string(forKey: "MacGachaDebugCategory"), let value = RuntimeCategory(rawValue: name) {
@@ -88,8 +81,11 @@ private struct DependencyCard: View {
 
     private var hasCatalog: Bool { model.runtimeCatalog != nil }
     private var autoUpdate: DependencyAutoUpdateState? { model.dependencyAutoUpdate(for: group.id) }
+    private var catalogStatus: RuntimeVersionGroup.Status {
+        group.status(selected: model.runtimeIsSelected, recommended: model.runtimeIsRecommended, hasCatalog: hasCatalog)
+    }
     private var status: RuntimeVersionGroup.Status {
-        let status = group.status(selected: model.runtimeIsSelected, recommended: model.runtimeIsRecommended, hasCatalog: hasCatalog)
+        let status = catalogStatus
         // An automatic update works beside the version games use, so the card keeps describing that one.
         switch autoUpdate {
         case .installing, .waitingToActivate, .graphicsUpdateOffered, .graphicsUpdateDeclined:
@@ -99,6 +95,11 @@ private struct DependencyCard: View {
         // A Wine version the user picked by hand is a choice, not an outdated install.
         if offersWineChoice, case .updateAvailable(let current, _) = status, model.runtimeIsPinned(current.id) { return .ready(current) }
         return status
+    }
+    /// A Wine version picked by hand stays, but the card still says which newer one is recommended.
+    private var recommendedOverPin: RuntimeRow? {
+        guard offersWineChoice, case .updateAvailable(let current, let newer) = catalogStatus, model.runtimeIsPinned(current.id) else { return nil }
+        return newer
     }
     /// Runtime bundles for one graphics layer differ by Wine. Wine is chosen
     /// automatically, with tested alternatives behind a disclosure.
@@ -129,8 +130,7 @@ private struct DependencyCard: View {
                 .padding(.vertical, 4)
             }
         }
-        .background(.background.secondary, in: .rect(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator.opacity(0.6)))
+        .maintenanceCard()
         .confirmationDialog(removalTitle, isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Remove", role: .destructive) {
                 if let removing { Task { await model.remove(removing.id) } }
@@ -211,7 +211,14 @@ private struct DependencyCard: View {
             // choice stays collapsed, so the header names what games use.
             VStack(alignment: .leading, spacing: 6) {
                 if offersWineChoice { ActiveVersionLine(row: row, wineChoice: true) } else if !showsVersions { ActiveVersionLine(row: row) }
+                if let newer = recommendedOverPin { RecommendedWineNote(newer: newer) }
                 if let autoUpdate { AutoUpdateNote(state: autoUpdate, group: group, wineChoice: offersWineChoice) }
+                if model.dependencyNeedsAppUpdate(group.id) {
+                    Label("A newer version needs a MacGacha update.", systemImage: "arrow.up.circle")
+                        .labelStyle(TintedIconLabelStyle(tint: .secondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .detailStyle()
+                }
             }
         case .damaged:
             Text("A copy on disk is damaged. Remove it, then set it up again.").detailStyle()
@@ -235,7 +242,8 @@ private struct DependencyCard: View {
                     Button("Import…") { model.importGPTK(row.id) }
                         .help("Import D3DMetal from Apple's Game Porting Toolkit")
                 }
-                SetUpButton(row: row, prominent: true)
+                // Setting up the version in use is not a choice to stay on it.
+                SetUpButton(row: row, prominent: true, pinned: model.runtimeIsPinned(row.id))
             case .updateAvailable(let current, let newer):
                 Button("Update") { model.useRuntimeVersion(newer.id) }
                     .buttonStyle(.borderedProminent)
@@ -273,7 +281,7 @@ private struct AutoUpdateNote: View {
 
     private func name(_ id: String) -> String {
         guard let row = group.rows.first(where: { $0.id == id }) else { return id }
-        return wineChoice ? DependencyText.wine(row) : DependencyText.name(row)
+        return wineChoice ? DependencyText.wineBuild(row) : DependencyText.name(row)
     }
 
     var body: some View {
@@ -405,7 +413,8 @@ private struct ActiveVersionLine: View {
 
     var body: some View {
         let pinned = model.runtimeIsPinned(row.id)
-        let using = String(localized: "Using \(DependencyText.name(row))")
+        // Wine builds share one name, so the build number tells 1.0 from 1.4.
+        let using = String(localized: "Using \(wineChoice ? DependencyText.joined([DependencyText.wineBuild(row)] + [DependencyText.graphics(row)].compactMap { $0 }) : DependencyText.name(row))")
         Label {
             if wineChoice {
                 // Automatic or a chosen version is already shown on the Wine Version row below.
@@ -627,7 +636,34 @@ private struct WineChoice: View {
 
     private var summary: String {
         guard let active else { return String(localized: "Automatic", comment: "Wine version choice") }
-        return isAutomatic ? String(localized: "Automatic", comment: "Wine version choice") : DependencyText.wine(active)
+        return isAutomatic ? String(localized: "Automatic", comment: "Wine version choice") : DependencyText.wineBuild(active)
+    }
+}
+
+/// Under a pinned Wine that is older than the recommendation: the newer version and the way back
+/// to Automatic. The pin itself stays until the user switches.
+private struct RecommendedWineNote: View {
+    @Environment(AppModel.self) private var model
+    let newer: RuntimeRow
+
+    var body: some View {
+        let installed = if case .installed = newer.state { true } else { false }
+        let recommended = String(localized: "Recommended: \(DependencyText.wineBuild(newer))", comment: "Under a pinned Wine version; the argument is the newer recommended Wine")
+        HStack(spacing: 8) {
+            Label {
+                Text(installed ? recommended : DependencyText.joined([recommended] + [DependencyText.download(newer)].compactMap { $0 }))
+            } icon: {
+                Image(systemName: "arrow.up.circle")
+            }
+            .labelStyle(TintedIconLabelStyle(tint: .secondary))
+            .fixedSize(horizontal: false, vertical: true)
+            .detailStyle()
+            Button("Switch to Automatic") { model.useRuntimeVersion(newer.id, pinned: false) }
+                .buttonStyle(.link)
+                .font(.callout)
+                .disabled(!model.canUseRuntimeVersion(newer.id))
+                .help("Let MacGacha choose the Wine version tested best with this graphics layer")
+        }
     }
 }
 
@@ -666,7 +702,7 @@ private struct AutomaticWineRow: View {
     }
 
     private var caption: String {
-        let now = String(localized: "The recommended version, now \(DependencyText.wine(recommended))")
+        let now = String(localized: "The recommended version, now \(DependencyText.wineBuild(recommended))")
         // With updates off, the header's Update button already says what there is to get.
         if model.autoUpdateDependencies, case .notInstalled = recommended.state, let download = DependencyText.download(recommended) {
             return StatusText.joined(now, download)
@@ -780,6 +816,12 @@ enum DependencyText {
     static func wine(_ row: RuntimeRow) -> String {
         guard let summary = row.summary, let split = summary.range(of: " · ") else { return name(row) }
         return String(summary[..<split.lowerBound])
+    }
+
+    /// "MacGacha Wine 11.22, version 1.4": every build of one Wine release has the same name.
+    static func wineBuild(_ row: RuntimeRow) -> String {
+        guard let raw = row.wineVersion else { return wine(row) }
+        return String(localized: "\(wine(row)), version \(build(raw))", comment: "Wine name and its build number, e.g. MacGacha Wine 11.22, version 1.4")
     }
 
     static func graphics(_ row: RuntimeRow) -> String? {

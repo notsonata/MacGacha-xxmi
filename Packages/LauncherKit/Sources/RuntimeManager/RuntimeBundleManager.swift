@@ -8,10 +8,9 @@ import DownloadEngine
 final class RuntimeStoreLease: Sendable {
     let lock: InstallLock
     /// `retries` is only for read-only inspection: mutations still refuse a held lock at once.
-    init(store: RuntimeStore, retries: Int = 0) throws {
+    init(store: RuntimeStore, retries: Int = 0, startupLog: EventLog? = nil) throws {
         let fs = try ContainedFileSystem(root: store.paths.root)
-        let path = try RuntimeJSONFile.relativePath(store.paths.runtimes, root: store.paths.root)
-        try fs.createDirectory(at: path)
+        let path = try store.prepareDirectory(in: fs, startupLog: startupLog)
         lock = try InstallLock(fs: fs, path: SafeRelativePath("\(path)/.lock"), retries: retries)
     }
 }
@@ -101,9 +100,10 @@ public struct RuntimeBundleManager: Sendable {
         progress: @escaping @Sendable (OperationEvent) -> Void) async throws -> RuntimeStagedUpdate {
         let token = UUID(), relative = try automaticStagePath(token)
         let stagePaths = AppPaths(root: relative.resolved(against: store.paths.root))
-        let stageStore = RuntimeStore(paths: stagePaths)
+        let stageStore = RuntimeStore(stagingPaths: stagePaths)
         let prepared = try await BlockingIO.run { () throws -> (RuntimeAutomaticStageLease, [SafeIdentifier: InstalledComponent]) in
             let sourceFS = try ContainedFileSystem(root: store.paths.root).pinRoot()
+            try store.prepareDirectory(in: sourceFS)
             try sourceFS.createDirectory(at: relative)
             var prepared = false
             defer { if !prepared { try? sourceFS.removeItem(at: relative) } }
@@ -112,7 +112,7 @@ public struct RuntimeBundleManager: Sendable {
             var expected: [SafeIdentifier: InstalledComponent] = [:]
             // Shared component pins permit the active runtime's launch/session
             // readers while preserving each immutable source during cloning.
-            let pins = try RuntimeStore.componentLocks(paths: store.paths, componentIDs: components.map { $0.id.rawValue }, mode: .shared)
+            let pins = try store.componentLocks(componentIDs: components.map { $0.id.rawValue }, mode: .shared)
             defer { withExtendedLifetime(pins) {} }
             var copies: [(RuntimeTree, SafeRelativePath, SafeRelativePath)] = []
             var required: Int64 = 0
@@ -171,7 +171,7 @@ public struct RuntimeBundleManager: Sendable {
     public func publish(_ staged: RuntimeStagedUpdate) async throws {
         try await BlockingIO.run {
             let lease = try RuntimeStoreLease(store: store)
-            let pins = try RuntimeRemovalLease(paths: store.paths, componentIDs: staged.components.map { $0.id.rawValue })
+            let pins = try RuntimeRemovalLease(store: store, componentIDs: staged.components.map { $0.id.rawValue })
             defer { withExtendedLifetime((lease, pins, staged.lifetime)) {} }
             let fs = try ContainedFileSystem(root: store.paths.root).pinRoot()
             let root = try automaticStagePath(staged.token)
@@ -231,7 +231,7 @@ public struct RuntimeBundleManager: Sendable {
             guard try fs.itemType(at: path) != nil else { return }
             let lease = try RuntimeStoreLease(store: store)
             defer { withExtendedLifetime(lease) {} }
-            try Self.reclaimAutomaticStage(fs: fs, path: path, paths: store.paths)
+            try Self.reclaimAutomaticStage(fs: fs, path: path, store: store)
             withExtendedLifetime(staged.lifetime) {}
         }
     }
@@ -253,21 +253,21 @@ public struct RuntimeBundleManager: Sendable {
                 let stageFS = try ContainedFileSystem(root: fs.directoryURL(at: entry)).pinRoot()
                 guard let lock = try? RuntimeAutomaticStageLease(fs: stageFS) else { continue }
                 defer { withExtendedLifetime(lock) {} }
-                try reclaimAutomaticStage(fs: fs, path: entry, paths: paths)
+                try reclaimAutomaticStage(fs: fs, path: entry, store: store)
             }
         }
     }
 
     // Store and staging exclusions are held by both callers. A completed move
     // owns its destination, while an unstarted move still owns its incoming tree.
-    private static func reclaimAutomaticStage(fs: ContainedFileSystem, path: SafeRelativePath, paths: AppPaths) throws {
+    private static func reclaimAutomaticStage(fs: ContainedFileSystem, path: SafeRelativePath, store: RuntimeStore) throws {
         let marker = try SafeRelativePath("\(path)/.publication-in-progress")
         guard try fs.itemType(at: marker) != nil else { try fs.removeItem(at: path); return }
         let intent = try JSONDecoder().decode(AutomaticPublicationIntent.self, from: fs.readFile(at: marker, maxBytes: 1 << 20))
         guard !intent.componentIDs.isEmpty, intent.componentIDs.count <= 64, intent.destinations.count <= 65 else {
             throw LauncherError.io("Invalid automatic publication intent")
         }
-        let pins = try RuntimeRemovalLease(paths: paths, componentIDs: intent.componentIDs)
+        let pins = try RuntimeRemovalLease(store: store, componentIDs: intent.componentIDs)
         defer { withExtendedLifetime(pins) {} }
         for destination in intent.destinations {
             let parts = destination.path.components
@@ -304,12 +304,12 @@ public struct RuntimeBundleManager: Sendable {
             }
             guard candidate == nil || bundle.backend == .d3dmetal else { throw LauncherError.io("Only D3DMetal supports GPTK import") }
             let lease = try RuntimeStoreLease(store: store)
-            let pins = try RuntimeRemovalLease(paths: store.paths, componentIDs: components.map { $0.id.rawValue })
+            let pins = try RuntimeRemovalLease(store: store, componentIDs: components.map { $0.id.rawValue })
             defer { withExtendedLifetime((lease, pins)) {} }
             try store.sweepStaging(holding: pins, deleting: { try $0.removeItem(at: $1) })
             for c in components {
                 if try componentRecord(c) == nil {
-                    guard c.sourceMode == .download else {
+                    guard c.sourceMode == .download || c.sourceMode == .patchedDownload else {
                         throw LauncherError.io("Install the base Wine bundle before importing D3DMetal")
                     }
                     for try await event in installer.install(c, lease: lease, pins: pins) {
@@ -349,7 +349,8 @@ public struct RuntimeBundleManager: Sendable {
                 if bundle.backend == .d3dmetal, components.count == 2,
                     let component = components.first(where: { $0.kind == .d3dmetal }) {
                     let root = try RuntimeJSONFile.relativePath(store.installURL(for: component), root: store.paths.root)
-                    graphics = try RuntimeTree(fs: fs, root: root, allowingExternalHardLinks: true, including: D3DMetalGraphics.paths)
+                    graphics = try RuntimeTree(fs: fs, root: root, allowingExternalHardLinks: true,
+                        including: D3DMetalGraphics.paths(for: component))
                     guard try fs.itemType(at: SafeRelativePath("\(winePath)/bin/wine.real")) == .regularFile else {
                         throw LauncherError.io("Wine real loader is missing")
                     }
@@ -453,7 +454,7 @@ public struct RuntimeBundleManager: Sendable {
         try await BlockingIO.run {
             let components = try selected(bundle)
             let lease = try RuntimeStoreLease(store: store)
-            let pins = try RuntimeRemovalLease(paths: store.paths, componentIDs: components.map { $0.id.rawValue })
+            let pins = try RuntimeRemovalLease(store: store, componentIDs: components.map { $0.id.rawValue })
             defer { withExtendedLifetime((lease, pins)) {} }
             let fs = try ContainedFileSystem(root: store.paths.root)
             try GameModeHelper.remove(bundleID: bundle.id, paths: store.paths, fs: fs)
@@ -463,7 +464,8 @@ public struct RuntimeBundleManager: Sendable {
                 try fs.moveItem(at: path, to: hidden); try fs.removeItem(at: hidden)
             }
             let shared = Set(manifest.bundles.filter { $0.id != bundle.id }.flatMap(\.components))
-            for c in components where !shared.contains(c.id) {
+            let unlisted = try Self.hasUnlistedBundles(paths: store.paths, manifest: manifest)
+            for c in components where !unlisted && !shared.contains(c.id) {
                 if let installed = try componentRecord(c) { try store.removeUnderLease(installed, componentLease: pins) }
             }
         }
@@ -522,6 +524,19 @@ public struct RuntimeBundleManager: Sendable {
         guard try fs.itemType(at: path) == .regularFile else { return nil }
         return InstalledRuntimeBundle(id: bundle.id, root: root, wineBinary: binary.resolved(against: root), digest: runtimeDigest,
             source: source, importedFramework: importedFramework)
+    }
+
+    /// A bundle from a newer app can share components with the listed ones, and this app
+    /// cannot tell which. Removal then keeps components. Blocking API.
+    public static func hasUnlistedBundles(paths: AppPaths, manifest: RuntimeManifest) throws -> Bool {
+        let fs = try ContainedFileSystem(root: paths.root)
+        let parent = try SafeRelativePath("\(RuntimeJSONFile.relativePath(paths.runtimes, root: paths.root))/bundles")
+        guard try fs.itemType(at: parent) == .directory else { return false }
+        let listed = Set(manifest.bundles.map(\.id.rawValue))
+        return try fs.contentsOfDirectory(at: parent).contains { path in
+            guard let name = path.components.last, !name.hasPrefix("."), !listed.contains(name) else { return false }
+            return try fs.itemType(at: SafeRelativePath("\(path)/.macgacha-bundle.json"), allowingLeafSymlink: true) != nil
+        }
     }
 
     private func bundleParent() throws -> SafeRelativePath {

@@ -204,6 +204,36 @@ import RuntimeManager
         #expect(f.model.runtimeCatalog?.selectedHelper(for: .surroundAudio)?.id.rawValue == "surround-audio-wine-11.20-1")
     }
 
+    @Test(arguments: [false, true]) func absentHelperFollowsRecommendationOnlyWhileCatalogIsIdle(force: Bool) async throws {
+        let f = try await CatalogModelFixture.make()
+        let old = try #require(f.model.runtimeCatalog?.selectedHelper(for: .surroundAudio))
+        #expect(old.id != f.revision3.id)
+        f.services.state.withLock { $0.components = [] }
+        try await f.model.scanAndApply()
+        // Setup or another catalog change holds the reservation: keep the captured choice.
+        f.model.runtimeCatalogMutationID = "setup"
+        await f.model.refreshRuntimeCatalog(force: force)
+        #expect(f.model.runtimeCatalog?.selectedHelper(for: .surroundAudio)?.id == old.id)
+        f.model.runtimeCatalogMutationID = nil
+        // Startup already checked the catalog, so an unforced refresh stays throttled.
+        await f.model.refreshRuntimeCatalog(force: force)
+        #expect(f.model.runtimeCatalog?.selections.helpers[.surroundAudio] == RuntimeCatalogSelection(id: f.revision3.id))
+        #expect(f.model.runtimeCatalogMutationID == nil)
+        let restored = LiveRuntimeCatalogAccess(signatureVerifier: nil, paths: f.paths, services: f.services, baseline: f.baseline, fetch: { f.metadata })
+        #expect(try await restored.snapshot().selections.helpers[.surroundAudio]?.id == f.revision3.id)
+    }
+
+    @Test func installedHelperIsNotFollowedAndRefreshAloneChangesNothing() async throws {
+        let f = try await CatalogModelFixture.make()
+        let old = try #require(f.model.runtimeCatalog?.selectedHelper(for: .surroundAudio))
+        await f.model.followRecommendedRuntimeVersions()
+        #expect(f.model.runtimeCatalog?.selectedHelper(for: .surroundAudio)?.id == old.id)
+        f.services.state.withLock { $0.components = [] }
+        let access = LiveRuntimeCatalogAccess(signatureVerifier: nil, paths: f.paths, services: f.services, baseline: f.baseline, fetch: { f.metadata })
+        #expect(try await access.refresh(force: true).selections.helpers[.surroundAudio]?.id == old.id)
+        #expect(try await access.followRecommendedVersions().selections.helpers[.surroundAudio]?.id == f.revision3.id)
+    }
+
     @Test func automaticChecksAreThrottledAndInvalidFutureDatesCannotSuppressRefresh() async throws {
         let f = try await CatalogModelFixture.make()
         let calls = Mutex(0), date = Mutex(Date(timeIntervalSince1970: 1000))
@@ -334,6 +364,11 @@ import RuntimeManager
         let metal = try #require(current.selectedBundle(for: .d3dmetal))
         var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(metal)) as? [String: Any])
         object["id"] = "d3dmetal-catalog-3"
+        // Only an installed version stays selected when the recommendation changes.
+        let metalRoot = f.paths.runtimes.appendingPathComponent("bundles/\(metal.id)")
+        let installedMetal = InstalledRuntimeBundle(id: metal.id, root: metalRoot, wineBinary: metalRoot.appendingPathComponent("bin/wine"),
+            digest: try Digest(algorithm: .sha256, hex: String(repeating: "2", count: 64)), source: .download)
+        f.services.state.withLock { $0.bundles[metal.id.rawValue] = installedMetal }
         let alternative = try JSONDecoder().decode(RuntimeBundle.self, from: JSONSerialization.data(withJSONObject: object))
         let old = current.catalog
         var recommended = old.recommendedBundles; recommended[.d3dmetal] = alternative.id

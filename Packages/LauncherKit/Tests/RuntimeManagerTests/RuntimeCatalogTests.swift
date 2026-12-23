@@ -8,6 +8,13 @@ import LauncherCore
 import TestSupport
 
 @Suite struct RuntimeCatalogTests {
+    @Test(arguments: ["cn-profile2-dxmt-v1", "cn-dxmt-v1", "d3dmetal-wrong-backend"])
+    func remoteBundleIDsMustStartWithTheirBackend(id: String) throws {
+        let fixture = try CatalogFixture()
+        let catalog = try fixture.update(revision: 1, bundleID: id)
+        #expect(throws: LauncherError.self) { try RuntimeCatalogContract(fixture.baseline).validate(catalog) }
+    }
+
     @Test func newBaselineRecommendsBothMacGachaWineBundles() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let manifest = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))
@@ -289,7 +296,8 @@ import TestSupport
         let baseline = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))
         let bytes = try Data(contentsOf: root.appendingPathComponent("RuntimeCatalog/runtime-catalog.json"))
         let service = RuntimeCatalogService(baseline: baseline)
-        let snapshot = try await service.accept(metadata: bytes)
+        _ = try await service.accept(metadata: bytes)
+        let snapshot = try await service.followRecommendedVersions(installedBundleIDs: [], installedComponentIDs: [])
         #expect(snapshot.catalog.revision >= 1)
         #expect(snapshot.selectedHelper(for: .surroundAudio)?.id == snapshot.catalog.recommendedHelpers[.surroundAudio])
         let migrated = RuntimeCatalogService(baseline: baseline,
@@ -500,7 +508,7 @@ import TestSupport
         let outside = try TempDir()
         let target = outside.url.appendingPathComponent("private.json")
         try Data("untouched".utf8).write(to: target)
-        try FileManager.default.createSymbolicLink(at: fixture.temp.url.appendingPathComponent("runtime-catalog-state.json"), withDestinationURL: target)
+        try FileManager.default.createSymbolicLink(at: fixture.temp.url.appendingPathComponent("runtime-catalog-state-v2.json"), withDestinationURL: target)
         let service = RuntimeCatalogService(baseline: fixture.baseline, store: RuntimeCatalogStore(root: fixture.temp.url))
         #expect(try await service.snapshot().catalog.revision == 0)
         await #expect(throws: (any Error).self) {
@@ -531,8 +539,8 @@ private final class CatalogFixture {
             consent: kind == .d3dmetal ? .appleGPTK : nil, rootPath: kind == .d3dmetal ? SafeRelativePath("wine") : nil,
             wineBinary: kind == .d3dmetal ? SafeRelativePath("bin/wine") : nil)
     }
-    func update(revision: UInt64) throws -> RuntimeCatalog {
-        let next = try RuntimeBundle(id: SafeIdentifier("dxmt-next"), displayName: "DXMT next", backend: .dxmt, components: baseline.bundles[0].components)
+    func update(revision: UInt64, bundleID: String = "dxmt-next") throws -> RuntimeCatalog {
+        let next = try RuntimeBundle(id: SafeIdentifier(bundleID), displayName: "DXMT next", backend: .dxmt, components: baseline.bundles[0].components)
         let manifest = try RuntimeManifest(components: baseline.components, bundles: [next, baseline.bundles[1]])
         return try RuntimeCatalog(revision: revision, manifest: manifest,
             bundleBindings: [RuntimeCatalogBundleBinding(bundleID: next.id, profileID: baseline.bundles[0].id),

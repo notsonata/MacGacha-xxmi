@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import AppKit
+import GameLibrary
 import Launch
 import LauncherCore
 import SwiftUI
-
-enum Panel: String, Identifiable {
-    case dependencies, storage, diagnostics, xxmi
-    var id: Self { self }
-}
 
 /// The launcher window: the selected game's art fills it, with a glass rail on the left
 /// and the game's primary action bottom-right, like HoYoPlay.
@@ -199,11 +195,18 @@ struct RootView: View {
         .ignoresSafeArea()
         .frame(minWidth: 960, minHeight: 540)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { windowHeight = $0 }
-        .sheet(item: $panel) { panel in
-            PanelSheet(panel: panel, selectedID: game.id)
+        // One sheet for all three tabs: switching tabs changes `panel` without closing it.
+        .sheet(isPresented: Binding(get: { panel != nil && panel != .xxmi }, set: { if !$0 { panel = nil } })) {
+            MaintenanceSheet(tab: Binding(get: { panel ?? .dependencies }, set: { panel = $0 }))
+        }
+        // XXMI belongs to the selected game, so it stays out of the shared maintenance tabs.
+        .sheet(isPresented: Binding(get: { panel == .xxmi }, set: { if !$0 { panel = nil } })) {
+            XXMISheet(gameID: game.id)
         }
         .sheet(item: $gameSheet) { sheet in
             switch sheet {
+            case .profileName(let id, let profile):
+                ProfileNameSheet(gameID: id, profile: profile)
             case .install(let id):
                 InstallSheet(game: Self.game(id), installRoot: model.installRoot)
             case .voices(let id):
@@ -223,6 +226,7 @@ struct RootView: View {
         }
         // While a panel is open, its sheet presents the consent and import flow instead.
         .modifier(RuntimeFlowSheets(active: panel == nil && gameSheet == nil))
+        .modifier(ShortcutProfileChoice())
         .alert("Something went wrong", isPresented: errorBinding, presenting: model.lastError) { _ in
             Button("OK", role: .cancel) { model.dismissError() }
         } message: { message in
@@ -237,6 +241,8 @@ struct RootView: View {
         } message: { notice in
             Text(recoveryMessage(notice))
         }
+        // Errors, recovery notices, panels and game sheets come first.
+        .modifier(MoveSuggestionAlerts(blocked: model.lastError != nil || !model.recoveryNotices.isEmpty || panel != nil || gameSheet != nil))
         // A sheet belongs to one game; once its region is hidden it must not act on it.
         .onChange(of: model.region) { gameSheet = nil }
         .onChange(of: model.selectedHonkaiServer) { old, new in
@@ -302,7 +308,7 @@ struct RootView: View {
     }
     #endif
 
-    private static func game(_ id: String) -> LauncherGame {
+    static func game(_ id: String) -> LauncherGame {
         LauncherGame.all.first { $0.id == id } ?? LauncherGame.all[0]
     }
 
@@ -325,44 +331,6 @@ struct RootView: View {
 
     private var errorBinding: Binding<Bool> {
         Binding(get: { model.lastError != nil }, set: { if !$0 { model.dismissError() } })
-    }
-}
-
-/// Dependencies and Diagnostics open over the art as sheets, so the launcher stays one window.
-private struct PanelSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    let panel: Panel
-    let selectedID: String
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                switch panel {
-                case .dependencies: DependenciesView()
-                case .storage: StorageView()
-                case .diagnostics: DiagnosticsView()
-                case .xxmi: XXMIPanel(gameID: selectedID)
-                }
-            }
-            .toolbar {
-                // The confirmation slot shows a single button on macOS, so Apply gets its own
-                // item; the trailing Done stays the default and sits right after it.
-                if panel == .xxmi && model.canApplyModsToRunningGame(gameID: selectedID) {
-                    ToolbarItem {
-                        Button("Apply Mods to Running Game") { model.applyModsToRunningGame(gameID: selectedID) }
-                            .disabled(model.isModSupportBusy(for: selectedID))
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-        .modifier(RuntimeFlowSheets(active: true))
-        .frame(minWidth: panel == .xxmi ? 760 : 620, idealWidth: panel == .xxmi ? 820 : 680,
-            minHeight: panel == .xxmi ? 520 : 320,
-            idealHeight: panel == .xxmi ? 620 : panel == .diagnostics ? 380 : 560)
     }
 }
 
@@ -436,5 +404,144 @@ private struct OutgoingBackdropView: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Offers, once per adoption, to move a game out of another app's data.
+struct MoveSuggestionAlerts: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let blocked: Bool
+    // Installations whose offer was postponed or couldn't start. They are offered
+    // again on the next launch; Move… in the game menu stays available meanwhile.
+    @State private var postponed: Set<MoveSuggestionKey> = []
+    @State private var failure: MoveSuggestionFailure?
+    // The offer on screen. Each offer gets its own presentation, so the next
+    // one appears after the previous alert has actually closed.
+    @State private var presented: GameMoveSuggestion?
+    // The next offer waits until an accepted one has started its move or reported why not.
+    @State private var accepting = false
+
+    func body(content: Content) -> some View {
+        content
+            .alert(title, isPresented: offerBinding, presenting: presented) { offer in
+                Button("Move to Games Folder") {
+                    postponed.insert(offer.key)
+                    accepting = true
+                    Task {
+                        let result = await model.acceptMoveSuggestion(offer)
+                        if let reason = MoveSuggestionFailure(result, gameID: offer.gameID) { failure = reason }
+                        accepting = false
+                    }
+                }
+                Button("Keep It There") { model.declineMoveSuggestion(offer) }
+                Button("Not Now", role: .cancel) { postponed.insert(offer.key) }
+            } message: { offer in
+                Text(message(offer))
+            }
+            .alert(failureTitle, isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }), presenting: failure) { _ in
+                Button("OK", role: .cancel) { failure = nil }
+            } message: { failure in
+                Text(failure.message)
+            }
+            .alert(completionTitle, isPresented: completionBinding, presenting: model.moveCompletion) { done in
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([done.folder])
+                    model.moveCompletion = nil
+                }
+                Button("OK", role: .cancel) { model.moveCompletion = nil }
+            } message: { done in
+                if let original = done.originalFolder {
+                    Text("The game is now in \((done.folder.path as NSString).abbreviatingWithTildeInPath). Check the files left in \((original.path as NSString).abbreviatingWithTildeInPath) before deleting anything.")
+                } else {
+                    Text("It's now in \((done.folder.path as NSString).abbreviatingWithTildeInPath).",
+                        comment: "Alert message after a game was moved; the argument is a folder path")
+                }
+            }
+            .onChange(of: next?.key, initial: true) { presentNext() }
+    }
+
+    // Waits for other alerts and sheets, so a quick move doesn't hide behind them.
+    private var completionBinding: Binding<Bool> {
+        Binding(get: { model.moveCompletion != nil && !blocked && presented == nil && failure == nil },
+            set: { if !$0 { model.moveCompletion = nil } })
+    }
+
+    private var completionTitle: Text {
+        guard let done = model.moveCompletion else { return Text(verbatim: "") }
+        return Text("\(RootView.game(done.gameID).name) was moved", comment: "Alert title after a move finished; the argument is the game's name")
+    }
+
+    private var next: GameMoveSuggestion? {
+        guard !blocked, !accepting, failure == nil else { return nil }
+        return model.presentableMoveSuggestion(excluding: postponed)
+    }
+
+    private var offerBinding: Binding<Bool> {
+        Binding(get: { presented != nil }, set: { shown in
+            guard !shown else { return }
+            presented = nil
+            // Wait for the closing transition before presenting the next offer.
+            Task { @MainActor in presentNext() }
+        })
+    }
+
+    private func presentNext() {
+        guard presented == nil, let offer = next else { return }
+        presented = offer
+    }
+
+    private var title: Text {
+        guard let offer = presented else { return Text(verbatim: "") }
+        return Text("Move \(RootView.game(offer.gameID).name) to the games folder?", comment: "Alert title; the argument is the game's name")
+    }
+
+    private func message(_ offer: GameMoveSuggestion) -> String {
+        let name = RootView.game(offer.gameID).name
+        let destination = (offer.destination.path as NSString).abbreviatingWithTildeInPath
+        let risk = switch offer.host {
+        case .crossOver:
+            String(localized: "\(name) is inside a CrossOver bottle. Deleting the bottle in CrossOver would delete the game too.",
+                comment: "Move offer after adopting a game; the argument is the game's name")
+        case .whisky:
+            String(localized: "\(name) is inside a Whisky bottle. Deleting the bottle in Whisky would delete the game too.",
+                comment: "Move offer after adopting a game; the argument is the game's name")
+        case .yaagl:
+            String(localized: "\(name) is inside Yaagl's data folder. Removing Yaagl's data would delete the game too.",
+                comment: "Move offer after adopting a game; the argument is the game's name")
+        case .otherApp:
+            String(localized: "\(name) is inside another app's data folder. If that app removes its data, the game goes with it.",
+                comment: "Move offer after adopting a game; the argument is the game's name")
+        }
+        let move = String(localized: "MacGacha can move it to \(destination). The other app won't find the game there afterwards.",
+            comment: "Move offer after adopting a game; the argument is a folder path")
+        return risk + "\n\n" + move
+    }
+
+    private var failureTitle: Text {
+        guard let failure else { return Text(verbatim: "") }
+        return Text("\(RootView.game(failure.gameID).name) wasn't moved", comment: "Alert title; the argument is the game's name")
+    }
+}
+
+/// Why an accepted move offer didn't start.
+struct MoveSuggestionFailure: Equatable {
+    let gameID: String
+    let message: String
+
+    init?(_ result: MoveSuggestionResult, gameID: String) {
+        self.gameID = gameID
+        switch result {
+        case .started, .modLibrary: return nil
+        case .stale:
+            message = String(localized: "The game's folder changed while this question was open, so nothing was moved.")
+        case .playing:
+            message = String(localized: "The game is running. Quit it, then use Move… in the game menu.")
+        case .busy:
+            message = String(localized: "MacGacha is busy with another task. Try again later with Move… in the game menu.")
+        case .destinationExists:
+            message = String(localized: "The games folder already has a folder with this name. Choose another place with Move… in the game menu.")
+        case .unavailable:
+            message = String(localized: "The game or the games folder isn't available right now. Try again later with Move… in the game menu.")
+        }
     }
 }

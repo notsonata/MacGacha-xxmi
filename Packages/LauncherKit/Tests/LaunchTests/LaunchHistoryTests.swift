@@ -161,6 +161,64 @@ import GameLibrary
         #expect(LaunchFailureReason.classify(LauncherError.io("secret path and stderr")) == .unknown)
         #expect(LaunchFailureReason.classify(LauncherError.processSpawnFailed(errno: 1)) == .process)
     }
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func automaticLaunchRequiresTheOriginallySelectedProfileOnDisk(changed: Bool) async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false)
+        let manager = f.manager()
+        let requested = try await BlockingIO.run {
+            let store = LaunchSettingsStore(paths: f.paths)
+            var settings = try store.load(f.game.id)
+            settings.profileSlot = AccountProfile.second.rawValue
+            try store.save(settings, for: f.game.id)
+            let requested = try store.load(f.game.id).requireProfile()
+            if changed {
+                settings.profileSlot = AccountProfile.third.rawValue
+                try store.save(settings, for: f.game.id)
+            }
+            return requested
+        }
+        let stream = await manager.launch(game: f.game, installRoot: f.installRoot, gameBuild: "4.6.0", profile: .afterUpdate(requested))
+        var observed: AccountProfile?
+        for await event in stream {
+            if case .running = event {
+                observed = await manager.liveSession(for: f.game.id)?.settings.accountProfile
+                await manager.markReady(game: f.game.id)
+                try await f.end(manager)
+            }
+            if case .failed = event { Issue.record("A cancelled automatic launch must not report a game failure") }
+        }
+        #expect(f.spawner.calls.isEmpty == changed)
+        #expect(observed == (changed ? nil : .second))
+        #expect(try await f.journal() == nil)
+        let saved = try await BlockingIO.run { try LaunchSettingsStore(paths: f.paths).load(f.game.id) }
+        #expect(saved.accountProfile == (changed ? .third : .second))
+    }
+
+    @Test func shortcutProfileAppliesOnceWithoutChangingTheSavedSlot() async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false)
+        let manager = f.manager(), events = ManagerEvents()
+        let stream = await manager.launch(game: f.game, installRoot: f.installRoot, gameBuild: "4.6.0", profile: .shortcut(.second))
+        let consumer = Task { for await event in stream { await events.append(event) } }
+        await events.waitForRunning()
+        let snapshot = await manager.liveSession(for: f.game.id)
+        #expect(snapshot?.configuration?.settings.accountProfile == .second)
+        try await f.end(manager)
+        await consumer.value
+        let saved = try await BlockingIO.run { try LaunchSettingsStore(paths: f.paths).load(f.game.id) }
+        #expect(saved.accountProfile == .primary)
+    }
+
+    @Test func comparisonIgnoresProfileButKeepsRetryableSettings() throws {
+        let old = try configuration()
+        var settings = old.settings
+        settings.profileSlot = 2
+        let switched = try configuration(settings: settings)
+        #expect(LaunchComparison(previous: old, current: switched).changes.isEmpty)
+        settings.retina.toggle()
+        let changed = try configuration(settings: settings)
+        #expect(LaunchComparison(previous: old, current: changed).changes == [.settings])
+    }
+
     @Test func comparisonSeparatesBackendRuntimeAndGameChanges() throws {
         let old = try configuration()
         var settings = old.settings; settings.backend = .dxmt
@@ -186,9 +244,11 @@ import GameLibrary
         let restarted = f.manager()
         #expect(try await restarted.successfulLaunches()[f.game.id] == baseline)
         let prior = baseline.configuration
+        var switchedProfile = prior.settings
+        switchedProfile.profileSlot = 2
         let earlyAttempt = LaunchConfiguration(gameBuild: prior.gameBuild, gameBuildID: prior.gameBuildID, bundleID: prior.bundleID,
             runtimeProfileID: prior.runtimeProfileID, runtimeDigest: prior.runtimeDigest, componentIDs: prior.componentIDs,
-            compatibilityComponentIDs: prior.compatibilityComponentIDs, recipeVersion: prior.recipeVersion, settings: prior.settings)
+            compatibilityComponentIDs: prior.compatibilityComponentIDs, recipeVersion: prior.recipeVersion, settings: switchedProfile)
         let earlyFailure = await restarted.diagnose(game: f.game.id, gameBuild: prior.gameBuild, gameBuildID: prior.gameBuildID,
             reason: .unknown, attempted: earlyAttempt)
         #expect(earlyFailure.comparison?.changes.isEmpty == true)

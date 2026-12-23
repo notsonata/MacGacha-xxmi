@@ -310,6 +310,42 @@ private let ours = "native,builtin"
         }
     }
 
+    @Test(arguments: ["zzz-profile2", "zzz-profile8"]) func numberedWineProfilesGetAndReleaseTheirOwnOverrides(namespace: String) async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await NativeProxyFixture(root: temp.url, game: namespace)
+            let on = try await fixture.prep().reconcileNativeProxyOverrides(prefix: fixture.prefix, wineBinary: fixture.wine, enabled: true)
+            #expect(on.action == .applied)
+            #expect(fixture.registry.value(overridesKey, "d3d11")?.data == ours)
+            #expect(fixture.ownership()?["game"] as? String == "zzz")
+            let off = try await fixture.prep().reconcileNativeProxyOverrides(prefix: fixture.prefix, wineBinary: fixture.wine, enabled: false)
+            #expect(off.action == .removed)
+            #expect(fixture.ownership() == nil)
+        }
+    }
+
+    // A matching directory must not be enough: only known slots of Global ZZZ qualify.
+    @Test(arguments: ["zzz-cn", "zzz-cn-profile2", "zzz-profile1", "zzz-profile9", "zzz-profile02", "starrail-profile2"])
+    func otherNamespacesAreRefusedEvenWithAMatchingDirectory(namespace: String) async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await NativeProxyFixture(root: temp.url, game: namespace)
+            await #expect(throws: LauncherError.self) {
+                try await fixture.prep().reconcileNativeProxyOverrides(prefix: fixture.prefix, wineBinary: fixture.wine, enabled: true)
+            }
+            #expect(fixture.runner.invocations.isEmpty)
+        }
+    }
+
+    @Test func profileMarkerInAnotherProfilesDirectoryIsRefused() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await NativeProxyFixture(root: temp.url)
+            try fixture.setMarker { $0["game"] = "zzz-profile2" }
+            await #expect(throws: LauncherError.self) {
+                try await fixture.prep().reconcileNativeProxyOverrides(prefix: fixture.prefix, wineBinary: fixture.wine, enabled: true)
+            }
+            #expect(fixture.runner.invocations.isEmpty)
+        }
+    }
+
     @Test func directoryNameAloneNeverEstablishesZZZ() async throws {
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await NativeProxyFixture(root: temp.url, game: "genshin")

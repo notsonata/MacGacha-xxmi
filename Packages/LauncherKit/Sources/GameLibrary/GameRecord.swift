@@ -165,14 +165,23 @@ public enum GameRecordRules {
         }
     }
 
+    // Keep synthetic homes scoped to one test and its operation tasks.
+    @TaskLocal static var homeOverride: URL?
+
+    /// Resolve links even when a games folder has not been created yet.
+    /// Call on BlockingIO before probing the destination volume.
+    public static func resolvedInstallLocation(_ folder: URL) throws -> URL {
+        try checkFolderURL(folder)
+        return try resolvedURL(folder)
+    }
+
     /// Existing symlinks are resolved before component-wise, case-folded overlap
     /// checks. Home, filesystem and volume roots are anchors: their children may
-    /// contain games. Explicit protected trees (App Support/runtime roots) may not.
-    public static func checkLocation(_ folder: URL, others: [GameRecord], reserved: [URL]) throws {
-        try checkFolderURL(folder)
-        let resolved = try resolvedURL(folder)
+    /// contain games. Reserved app data stays protected for both ownership modes.
+    public static func checkLocation(_ folder: URL, others: [GameRecord], reserved: [URL], ownership: FolderOwnership = .created) throws {
+        let resolved = try resolvedInstallLocation(folder)
         let key = try locationKey(resolved)
-        let home = try resolvedURL(FileManager.default.homeDirectoryForCurrentUser)
+        let home = try resolvedURL(homeOverride ?? FileManager.default.homeDirectoryForCurrentUser)
         let homeKey = try locationKey(home)
         let volumesKey = try locationKey(resolvedURL(URL(fileURLWithPath: "/Volumes")))
         let anchors = [homeKey, try locationKey(resolvedURL(URL(fileURLWithPath: "/"))), volumesKey]
@@ -185,10 +194,21 @@ public enum GameRecordRules {
             guard !overlaps(key, try locationKey(resolvedURL(record.installPath))) else { throw LauncherError.unsafePath("install location") }
         }
         let applicationSupport = home.appendingPathComponent("Library/Application Support", isDirectory: true)
-        for protected in reserved + [applicationSupport] {
+        // Other launchers keep existing games here. Adoption may select a child,
+        // but never Application Support itself or a folder containing it.
+        if ownership == .adopted {
+            let supportKey = try locationKey(resolvedURL(applicationSupport))
+            let libraryKey = try locationKey(resolvedURL(home.appendingPathComponent("Library")))
+            guard !contains(key, supportKey), !sameLocation(key, libraryKey) else {
+                throw LauncherError.unsafePath("install location")
+            }
+        }
+        for protected in ownership == .created ? reserved + [applicationSupport] : reserved {
             let path = try resolvedURL(protected)
             let protectedKey = try locationKey(path)
-            if try reservedAnchor(path, key: protectedKey, anchors: anchors, volumes: volumesKey) || volumeRoot(protected) {
+            // A mounted app data directory still owns its entire subtree during adoption.
+            if ownership == .created,
+               try reservedAnchor(path, key: protectedKey, anchors: anchors, volumes: volumesKey) || volumeRoot(protected) {
                 guard !sameLocation(key, protectedKey) else { throw LauncherError.unsafePath("install location") }
             } else {
                 guard !overlaps(key, protectedKey) else { throw LauncherError.unsafePath("install location") }
@@ -206,7 +226,7 @@ public enum GameRecordRules {
         guard !hasDotComponent else { throw LauncherError.unsafePath("install location") }
     }
 
-    private static func resolvedURL(_ url: URL) throws -> URL {
+    fileprivate static func resolvedURL(_ url: URL) throws -> URL {
         guard localFileURL(url) else { throw LauncherError.unsafePath("install location") }
         // Foundation can leave an entire path unresolved when its tail is
         // missing. Walk existing components so a missing install directory does
@@ -250,7 +270,7 @@ public enum GameRecordRules {
     private static let maximumResolutionSteps = 4096
     private static let maximumSymlinks = 40
     private static let maximumLinkBytes = 4096
-    private static func pathKey(_ url: URL) -> [String] {
+    fileprivate static func pathKey(_ url: URL) -> [String] {
         url.pathComponents.map { $0.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX")) }
     }
     private struct FileIdentity: Hashable {
@@ -285,9 +305,12 @@ public enum GameRecordRules {
         }
     }
     private static func overlaps(_ a: LocationKey, _ b: LocationKey) -> Bool {
-        a.components.starts(with: b.components) || b.components.starts(with: a.components)
+        contains(a, b) || contains(b, a)
+    }
+    private static func contains(_ a: LocationKey, _ b: LocationKey) -> Bool {
+        b.components.starts(with: a.components)
             || a.ancestors.contains { identity, suffix in
-                b.ancestors[identity].map { suffix.starts(with: $0) || $0.starts(with: suffix) } == true
+                b.ancestors[identity].map { $0.starts(with: suffix) } == true
             }
     }
     private static func reservedAnchor(_ url: URL, key: LocationKey, anchors: [LocationKey], volumes: LocationKey) throws -> Bool {
@@ -306,4 +329,47 @@ public enum GameRecordRules {
 private func localFileURL(_ url: URL) -> Bool {
     url.isFileURL && (url.host == nil || url.host == "" || url.host?.lowercased() == "localhost")
         && url.query == nil && url.fragment == nil && url.path.hasPrefix("/") && !url.path.utf8.contains(0)
+}
+
+public enum AdoptionHost: Sendable, Equatable {
+    case crossOver, whisky, yaagl, otherApp
+
+    /// Resolve existing ancestors on BlockingIO. Both Library data roots themselves
+    /// are excluded. This display classification never grants filesystem access.
+    public static func classify(_ folder: URL, home: URL) throws -> Self? {
+        let path = try components(folder), base = try components(home)
+        guard path.starts(with: base) else { return nil }
+        return classify(relative: Array(path.dropFirst(base.count)))
+    }
+
+    private static func components(_ url: URL) throws -> [String] {
+        // Strip the Data prefix before resolving links like /var, and again
+        // afterwards in case a symlink points into the Data volume.
+        func withoutDataPrefix(_ path: URL) -> URL {
+            guard GameRecordRules.pathKey(path).starts(with: ["/", "system", "volumes", "data"]) else { return path }
+            return path.pathComponents.dropFirst(4).reduce(URL(fileURLWithPath: "/", isDirectory: true)) {
+                $0.appendingPathComponent($1, isDirectory: true)
+            }
+        }
+        guard localFileURL(url) else { throw LauncherError.unsafePath("install location") }
+        let resolved = try GameRecordRules.resolvedURL(withoutDataPrefix(url))
+        return GameRecordRules.pathKey(withoutDataPrefix(resolved))
+    }
+
+    private static func classify(relative path: [String]) -> Self? {
+        guard path.count >= 3, path[0] == "library" else { return nil }
+        let app = path[2]
+        // Only games below Bottles/<name>/ share the lifetime of a bottle.
+        let insideBottle = path.count >= 6 && path[3] == "bottles"
+        switch path[1] {
+        case "application support":
+            guard app != "macgacha" else { return nil }
+            if insideBottle, app == "crossover" { return .crossOver }
+            if path.count > 3, app.hasPrefix("yaagl") { return .yaagl }
+            return .otherApp
+        case "containers":
+            return insideBottle && app == "com.isaacmarovitz.whisky" ? .whisky : .otherApp
+        default: return nil
+        }
+    }
 }

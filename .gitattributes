@@ -13,10 +13,14 @@ Packages/LauncherKit/Tests/SophonTests/Fixtures/HDiffUpstream/*.bin binary
 Packages/LauncherKit/Tests/SophonTests/Fixtures/HDiffUpstream/*.hdiff binary
 
 # Unified diff context must preserve the pinned Wine source whitespace.
-compat/wine/wine-11.22-compat.patch -text -whitespace
 compat/surround-audio/wine-11.22/winecoreaudio-surround.patch -text -whitespace
 
 # Preserve the exact inputs embedded in the pinned Surround 11.22 ZIP.
 compat/surround-audio/wine-11.22/wine-runtime/** -text
 compat/surround-audio/wine-11.22/wine-runtime/wine-11.22-compat.patch -text -whitespace
 compat/surround-audio/wine-11.22/archive-scripts/** -text
+
+# Preserve the separate 1.3 source inputs and unified diff context for Surround rev 2.
+compat/surround-audio/wine-11.22-rev2/wine-runtime/** -text
+compat/surround-audio/wine-11.22-rev2/wine-runtime/wine-11.22-compat.patch -text -whitespace
+compat/surround-audio/wine-11.22-rev2/winecoreaudio-surround.patch -text -whitespace

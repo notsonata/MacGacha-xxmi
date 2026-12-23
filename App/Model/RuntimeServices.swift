@@ -181,7 +181,9 @@ final class LiveRuntimeServices: RuntimeServices, Sendable {
 
     @concurrent func sweepStaging() async throws {
         do {
-            try await BlockingIO.run { try self.withStoreLock { try self.store.sweepStaging() } }
+            try await BlockingIO.run {
+                try self.store.withStoreLock(startupLog: self.eventLog) { try self.store.sweepStaging() }
+            }
             try await RuntimeBundleManager.sweepAutomaticStaging(paths: paths)
             await eventLog.log(.info, "runtime", "Startup staging sweep completed")
         } catch { throw await record(error) }
@@ -199,7 +201,7 @@ final class LiveRuntimeServices: RuntimeServices, Sendable {
     }
 
     @concurrent func removeInvalid(_ entry: InvalidRuntimeEntry) async throws {
-        do { try await BlockingIO.run { try self.withStoreLock { try self.store.removeInvalid(entry) } } }
+        do { try await BlockingIO.run { try self.store.withStoreLock { try self.store.removeInvalid(entry) } } }
         catch { throw await record(error) }
     }
 
@@ -292,14 +294,6 @@ final class LiveRuntimeServices: RuntimeServices, Sendable {
             let text = Redactor.redact(String(decoding: data, as: UTF8.self))
             return text.split(whereSeparator: \.isNewline).suffix(count).map(String.init)
         } catch { return [] }
-    }
-
-    private func withStoreLock<T>(_ body: () throws -> T) throws -> T {
-        let fs = try ContainedFileSystem(root: paths.root)
-        let runtimes = try relativePath(paths.runtimes)
-        try fs.createDirectory(at: runtimes)
-        let lock = try InstallLock(fs: fs, path: SafeRelativePath("\(runtimes)/.lock"))
-        return try withExtendedLifetime(lock) { try body() }
     }
 
     private func relativePath(_ url: URL) throws -> SafeRelativePath {
@@ -450,6 +444,7 @@ struct RuntimeErrorLog {
             fields["host"] = url.host ?? "unknown"; fields["status"] = String(status)
         case .fileTooLarge(_, let limit): fields["limit"] = String(limit)
         case .processFailed(_, let exitCode, _): fields["exitCode"] = String(exitCode)
+        case .journalCorrupt: fields["reason"] = error.journalLogReason
         default: break
         }
         metadata = fields

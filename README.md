@@ -7,7 +7,7 @@ MacGacha is a native macOS launcher for HoYoverse games on Apple Silicon. It ins
 | Game | Mods | Status |
 |---|---|---|
 | **Honkai: Star Rail** (Global) | SRMI | ✅ Supported |
-| **Zenless Zone Zero** (Global) | ZZMI | 🧪 Experimental, working |
+| **Zenless Zone Zero** (Global) | ZZMI | ✅ Working |
 | Genshin Impact | — | ⛔ Not planned. The game itself still launches from MacGacha, but this fork won't add GIMI. |
 
 - Requirements: an Apple Silicon Mac running macOS 27 or later, with Rosetta 2 (MacGacha offers to install it). Fork releases publish only the macOS 27 build. Upstream's experimental macOS 15.4–26 legacy build is not published or tested by this fork.
@@ -40,7 +40,7 @@ Mod injection is off by default. Read [Is it safe?](#is-it-safe) before you enab
 - Mods built for Windows SRMI work unchanged.
 - SRMI's saved settings (`d3dx_user.ini`) carry over between launches once the game closes normally.
 
-### Zenless Zone Zero (experimental)
+### Zenless Zone Zero
 
 - **Turn DirectX 12 off** in ZZZ's game settings in MacGacha. Mods need Direct3D 11, and MacGacha refuses to inject into DX12 rather than changing your settings.
 - ZZZ's anti-tamper module crashes the game when a module is injected the usual way. This fork instead places ZZMI as the prefix's `d3d11.dll` for the length of one session. It records every file it changes and puts the originals back when the game exits, or on the next start if MacGacha or the game crashed.
@@ -105,6 +105,8 @@ This fork tracks upstream releases. Highlights in the current release's base (0.
 - **14 interface languages** and the Mainland China editions (beta). Mod support is Global only.
 - **Honkai Impact 3rd** on five Global servers and in Mainland China, **Petit Planet**, and **Miliastra Sandbox** for Genshin Impact. These games never load mods.
 - A **download queue** with Install Later and Install/Update After Current, downloads while playing, **game shortcuts**, **Launch Details** with a one-time retry of the last working setup, and a warning when `/etc/hosts` redirects game servers.
+
+**In the source, not in a fork release yet** (upstream 0.4.4 to 0.5.1 and later fixes): up to eight **Wine profiles** per game, finding games you already have in CrossOver, Whisky, Yaagl and Games folders, game data carried over to a new Wine prefix, games on SMB network shares, frame limits that fit the display's refresh rate, tabbed settings, and **Report a Bug…**.
 
 These upstream features haven't been tested together with mods. See the [upstream README](https://github.com/deruta74/MacGacha#readme) and [upstream roadmap](https://github.com/deruta74/MacGacha/blob/main/ROADMAP.md) for details and performance measurements.
 

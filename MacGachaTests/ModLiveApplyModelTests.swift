@@ -16,7 +16,7 @@ private actor LiveApplyServices: LaunchServices {
     func set(_ session: LaunchSession?, for id: String) { sessions[id] = session }
     func fail(_ error: LauncherError?) { failure = error }
     func reattach() async throws -> [String: LaunchSession] { [:] }
-    func launch(game: GameDefinition, record: GameRecord) async throws -> AsyncStream<LaunchEvent> {
+    func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice) async throws -> AsyncStream<LaunchEvent> {
         AsyncStream { $0.finish() }
     }
     func observation(_ id: String) async throws -> LaunchObservation? { nil }

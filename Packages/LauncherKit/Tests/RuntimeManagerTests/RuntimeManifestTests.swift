@@ -41,6 +41,34 @@ func loadsBundledShapeManifest() throws {
 }
 
 @Test
+func splitD3DMetalRequiresCompletePatchDescriptor() throws {
+    let patch: [String: Any] = [
+        "url": "https://github.com/MacGacha/D3DMetal/releases/download/v0.1.0/D3DMetalPatch.tar.gz",
+        "size": 100, "installedSize": 200, "archive": "tar.gz",
+        "sha256": ["algorithm": "sha256", "hex": String(repeating: "a", count: 64)],
+        "helperSha256": ["algorithm": "sha256", "hex": String(repeating: "b", count: 64)]
+    ]
+    let valid = try manifestFixtureData {
+        $0[2]["sourceMode"] = "patchedDownload"
+        $0[2]["patch"] = patch
+    }
+    let component = try #require(JSONDecoder().decode(RuntimeManifest.self, from: valid).components.last)
+    #expect(component.sourceMode == .patchedDownload)
+    #expect(component.patch?.size == 100)
+
+    let missing = try manifestFixtureData {
+        $0[2]["sourceMode"] = "patchedDownload"
+    }
+    #expect(throws: LauncherError.io("Patched runtime is missing its patch archive")) {
+        try JSONDecoder().decode(RuntimeManifest.self, from: missing)
+    }
+    let misplaced = try manifestFixtureData { $0[0]["patch"] = patch }
+    #expect(throws: LauncherError.io("Patch archive requires patched D3DMetal download")) {
+        try JSONDecoder().decode(RuntimeManifest.self, from: misplaced)
+    }
+}
+
+@Test
 func rejectsDownloadWithoutHash() throws {
     let data = try manifestFixtureData { $0[0].removeValue(forKey: "sha256") }
     #expect(throws: LauncherError.io("Download runtime is missing URL, sizes, SHA-256 or archive format")) { try JSONDecoder().decode(RuntimeManifest.self, from: data) }
@@ -225,4 +253,13 @@ private func manifestFixtureData(_ modify: (inout [[String: Any]]) -> Void = { _
 func rejectsExcessiveRuntimeSizes(field: String, value: Int64) throws {
     let data = try manifestFixtureData { $0[0][field] = value }
     #expect(throws: (any Error).self) { try JSONDecoder().decode(RuntimeManifest.self, from: data) }
+}
+
+@Test(arguments: ["profile2-dxmt-v1", "Profile8-d3dmetal", "profile9-dxmt-v1", "PROFILE123-dxmt-v1"])
+func bundleIDsCannotOverlapWineProfiles(name: String) throws {
+    let id = try SafeIdentifier(name)
+    let component = try SafeIdentifier("wine")
+    #expect(throws: LauncherError.self) {
+        try RuntimeBundle(id: id, displayName: "Test", backend: .dxmt, components: [component])
+    }
 }

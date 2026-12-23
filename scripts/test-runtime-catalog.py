@@ -9,6 +9,7 @@ import importlib.util
 import json
 import re
 import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 import unittest
@@ -20,6 +21,13 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 class CatalogPublicationTests(unittest.TestCase):
+    def test_bundle_ids_cannot_overlap_editions_or_wine_profiles(self):
+        for identity in ["profile2-dxmt-v1", "Profile9-dxmt-v1", "cn-profile2-dxmt-v1", "cn-dxmt-v1"]:
+            candidate = copy.deepcopy(self.catalog)
+            candidate["manifest"]["bundles"][0]["id"] = identity
+            with self.assertRaisesRegex(ValueError, "must start with its backend"):
+                module.validate(candidate, self.baseline)
+
     def test_surround_abi_scopes_cannot_cross_wine_versions(self):
         for identity, wrong_profile in [
             ("surround-audio-wine-11.22-1", "d3dmetal-wine11.20mg1.0-gptk4.0b3"),
@@ -63,16 +71,36 @@ class CatalogPublicationTests(unittest.TestCase):
                 self.assertEqual(sum(call[1] == "upload" for call in calls), int(race))
 
     def test_immutable_release_assets_cannot_be_replaced(self):
-        # The fork omits upstream-only component and catalog publication
-        # workflows; any that are present must keep the immutability rules.
-        for name in ["crypt32-fix.yml", "surround-audio.yml", "wine.yml"]:
-            path = ROOT / ".github/workflows" / name
-            if path.exists(): self.assertNotIn("--clobber", path.read_text())
-        path = ROOT / ".github/workflows/runtime-catalog.yml"
-        if not path.exists(): return
-        channel = path.read_text()
-        replacements = [line.strip() for line in channel.splitlines() if "--clobber" in line]
-        self.assertEqual(replacements, ["gh release upload runtime-catalog-v1 RuntimeCatalog/runtime-catalog.json RuntimeCatalog/runtime-catalog.json.sig --clobber"])
+        # The catalog channel is published from MacGacha/runtime-catalog. No workflow here replaces assets.
+        self.assertFalse((ROOT / ".github/workflows/runtime-catalog.yml").exists())
+        for path in (ROOT / ".github/workflows").glob("*.yml"):
+            commands = [line for line in path.read_text().splitlines() if not line.lstrip().startswith("#")]
+            self.assertFalse(any("--clobber" in line for line in commands), path.name)
+
+    def test_release_write_access_is_isolated_from_build(self):
+        workflow = ROOT / ".github/workflows/release.yml"
+        jobs = json.loads(subprocess.check_output([
+            "ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load_file(ARGV[0]).fetch('jobs'))",
+            str(workflow),
+        ]))
+        build = jobs["build"]
+        self.assertEqual(build["permissions"]["contents"], "read")
+        self.assertNotIn("GH_TOKEN", build.get("env", {}))
+        for step in build["steps"]:
+            if "GH_TOKEN" in step.get("env", {}):
+                self.assertIn("gh ", step["run"])
+                self.assertNotIn("package-dmg.sh", step["run"])
+                self.assertNotIn("SPARKLE_ED_PRIVATE_KEY", step["env"])
+        draft = jobs["draft"]
+        self.assertEqual(draft["needs"], "build")
+        self.assertEqual(draft["permissions"]["contents"], "write")
+        self.assertNotIn("GH_TOKEN", draft.get("env", {}))
+        self.assertEqual([step for step in draft["steps"] if "GH_TOKEN" in step.get("env", {})], [draft["steps"][-1]])
+        self.assertIn("gh release create", draft["steps"][-1]["run"])
+        self.assertIn("--draft", draft["steps"][-1]["run"])
+        self.assertNotIn("actions/checkout", json.dumps(draft))
+        self.assertIn("needs.build.outputs.artifact", json.dumps(draft))
+        self.assertIn("needs.build.outputs.checksum", json.dumps(draft))
 
     def test_workflow_actions_are_immutable(self):
         for path in (ROOT / ".github/workflows").glob("*.yml"):
@@ -112,7 +140,10 @@ class CatalogPublicationTests(unittest.TestCase):
                 module.validate(candidate, self.baseline)
 
     def test_rejects_identity_reuse_and_unknown_profile(self):
-        for mutate in [lambda c: c["manifest"]["components"][0].update(size=1),
+        baseline_ids = {component["id"] for component in self.baseline["components"]}
+        def reuse_identity(c):
+            next(x for x in c["manifest"]["components"] if x["id"] in baseline_ids).update(size=1)
+        for mutate in [reuse_identity,
                        lambda c: c["bundleBindings"][0].update(profileID="unknown"),
                        lambda c: c.update(clientContract="unknown")]:
             candidate = copy.deepcopy(self.catalog)
@@ -127,6 +158,17 @@ class CatalogPublicationTests(unittest.TestCase):
             component["version"] += "-new"
             component["id"] += "-new"
             mutate(component)
+            with self.assertRaises(ValueError): module.validate(candidate, self.baseline)
+
+    def test_split_d3dmetal_patch_must_keep_https_and_compiled_helper(self):
+        source = next(c for c in self.catalog["manifest"]["components"] if c["sourceMode"] == "patchedDownload")
+        for field, value in [
+            ("url", "http://example.com/patch.tar.gz"),
+            ("helperSha256", {"algorithm": "sha256", "hex": "b" * 64}),
+        ]:
+            candidate = copy.deepcopy(self.catalog)
+            component = next(c for c in candidate["manifest"]["components"] if c["id"] == source["id"])
+            component["patch"][field] = value
             with self.assertRaises(ValueError): module.validate(candidate, self.baseline)
 
     def test_history_cannot_be_dropped_or_binding_changed(self):
@@ -216,5 +258,61 @@ class CatalogPublicationTests(unittest.TestCase):
                     module.verify_assets(candidate, self.catalog["manifest"], None)
         with patch.object(module.urllib.request, "build_opener", return_value=Opener(b"abc")):
             module.verify_assets(candidate, self.catalog["manifest"], None)
+
+    def test_patch_helper_digest_must_match_the_archive(self):
+        def packed(*names):
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+                for name in names:
+                    info = tarfile.TarInfo(name); info.size = 6
+                    archive.addfile(info, io.BytesIO(b"helper"))
+            return buffer.getvalue()
+        data = packed("prepare-d3dmetal-runtime", "libD3DMetalSidecar.dylib")
+        digest = lambda value: {"algorithm": "sha256", "hex": hashlib.sha256(value).hexdigest()}
+        class Response(io.BytesIO):
+            status = 200
+        class Opener:
+            def open(self, request, timeout): return Response(data)
+        entry = {"url": "https://fixtures.invalid/patch.tar.gz", "size": len(data), "archive": "tar.gz", "sha256": digest(data), "helperSha256": digest(b"helper")}
+        module.verify_patch_helper(entry, Opener())
+        for change in [{"helperSha256": digest(b"earlier")}, {"sha256": digest(b"x")}, {"size": len(data) - 1}]:
+            with self.assertRaises(ValueError): module.verify_patch_helper({**entry, **change}, Opener())
+        data = packed("prepare-d3dmetal-runtime")
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            module.verify_patch_helper({**entry, "size": len(data), "sha256": digest(data)}, Opener())
+
+    def test_identities_cannot_differ_only_by_case(self):
+        catalog = copy.deepcopy(self.catalog)
+        component = copy.deepcopy(next(c for c in catalog["manifest"]["components"] if c["id"] == "wine-11.22-macgacha-1.4"))
+        component["version"] = component["version"].upper(); component["id"] = "wine-" + component["version"]
+        catalog["manifest"]["components"].append(component)
+        with self.assertRaisesRegex(ValueError, "only by case"): module.validate(catalog, self.baseline)
+
+    def tolerant(self):
+        catalog = copy.deepcopy(self.catalog)
+        catalog["clientContract"], catalog["revision"] = module.TOLERANT, self.catalog["revision"] + 1
+        return catalog
+
+    def test_tolerant_contract_ranks_recommendations_and_accepts_new_helpers(self):
+        baseline = json.loads((ROOT / "App/Resources/runtime-manifest.json").read_text())
+        catalog = self.tolerant()
+        newest = catalog["recommendedBundles"]["dxmt"]
+        older = next(b["id"] for b in catalog["manifest"]["bundles"] if b["backend"] == "dxmt" and b["id"] != newest)
+        catalog["recommendedBundles"]["dxmt"] = [newest, older]
+        old = next(c for c in catalog["manifest"]["components"] if c.get("patch"))
+        component = copy.deepcopy(old)
+        component["version"] += ".next"; component["id"] += ".next"; component["requires"] = ["patch-arguments-2"]
+        component["patch"]["helperSha256"]["hex"] = "b" * 64
+        catalog["manifest"]["components"].append(component)
+        module.validate(catalog, baseline, self.catalog)
+        strict = copy.deepcopy(catalog); strict["clientContract"] = module.STRICT
+        with self.assertRaises(ValueError): module.validate(strict, baseline, self.catalog)
+        with self.assertRaises(ValueError): module.validate({**strict, "revision": 99}, baseline, catalog)
+        for value in [[], [newest, newest], [newest, "dxmt-unknown"], [1]]:
+            broken = copy.deepcopy(catalog); broken["recommendedBundles"]["dxmt"] = value
+            with self.assertRaises(ValueError): module.validate(broken, baseline, self.catalog)
+        for value in [[], ["Bad Name"], "text", ["a", "a"]]:
+            broken = copy.deepcopy(catalog); broken["manifest"]["components"][-1]["requires"] = value
+            with self.assertRaises(ValueError): module.validate(broken, baseline, self.catalog)
 
 if __name__ == "__main__": unittest.main()

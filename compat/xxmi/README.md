@@ -60,7 +60,7 @@ writes the deterministic `XXMI-<HSR|ZZZ>-<version>.zip` wrapper plus its
 `zzz-zzmi.zip`.
 
 Injection is off by default and applies only to Honkai: Star Rail Global and
-Zenless Zone Zero Global (experimental) on the
+Zenless Zone Zero Global on the
 exact `d3dmetal-wine11.20-gptk4.0b3` runtime bundle. The XXMI Launcher UI is not
 included or opened. The user may relocate the mod library, and every launch
 retains an immutable snapshot of the enabled mods and package. App updates are

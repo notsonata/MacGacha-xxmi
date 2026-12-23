@@ -2,6 +2,7 @@
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
 import Testing
+import Synchronization
 import LauncherCore
 import RuntimeManager
 import GameLibrary
@@ -9,6 +10,125 @@ import DownloadEngine
 @testable import Launch
 
 struct StorageInventoryTests {
+    @Test func yaaglCleanupIsContainedAndRevalidated() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root), store = GameRecordStore(directory: paths.games)
+        let url = root.appendingPathComponent("install")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let fs = try ContainedFileSystem(root: url)
+        let build = InstalledBuild(tag: "1", buildID: "1", categories: [], voices: [])
+        var record = GameRecord(installPath: url, ownership: .adopted, executable: try SafeRelativePath("game.exe"),
+            installed: build, installIdentity: try fs.rootIdentity())
+        try await store.save(record, for: "genshin")
+        let service = StorageInventory(paths: paths), context = StorageContext(region: .global)
+        let directory = try SafeRelativePath(".sophon-predownload")
+        let operation = try SafeRelativePath(".sophon-operation.lock")
+        let chunk = try SafeRelativePath(".sophon-predownload/chunk.bin")
+        let lock = try SafeRelativePath(".sophon-predownload/chunk.lock")
+        let own = try SafeRelativePath(".macgacha-predownload/file")
+        let payload = Data(repeating: 7, count: 16384)
+        try fs.writeAtomically(payload, to: record.executable)
+        try fs.writeAtomically(payload, to: own)
+        try fs.writeAtomically(Data(), to: operation)
+        #expect(try await service.refresh(context).candidates.isEmpty)
+        let link = directory.resolved(against: url)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: own.resolved(against: url).deletingLastPathComponent())
+        #expect(try await service.refresh(context).candidates.isEmpty)
+        try FileManager.default.removeItem(at: link)
+        try fs.writeAtomically(payload, to: chunk)
+        try fs.writeAtomically(Data(), to: lock)
+        try FileManager.default.createSymbolicLink(at: link.appendingPathComponent("alias"), withDestinationURL: url)
+        let snapshot = try await service.refresh(context)
+        let item = try #require(snapshot.candidates.first)
+        #expect(snapshot.candidates.count == 1 && item.gameID == "genshin")
+        #expect(item.kind == .foreignPreDownload)
+        var smb = service
+        smb.keepsIdentity = { _ in false }
+        #expect(try await smb.refresh(context).candidates.isEmpty)
+        let journal = try SafeRelativePath("Games/genshin/launch-session.json")
+        let state = try ContainedFileSystem(root: root)
+        try state.writeAtomically(Data("{}".utf8), to: journal)
+        #expect(try await service.refresh(context).candidates.isEmpty)
+        try state.removeFile(at: journal)
+        #expect(item.bytes == (try fs.reclaimableAllocatedBytes(at: [directory, operation])))
+        let expected = try fs.allocatedBytes(at: nil, excluding: [directory, operation, SafeRelativePath(".macgacha-predownload")])
+        #expect(snapshot.editions.first { $0.id == "genshin" }?.game == .available(expected))
+        let offline = StorageInventory(paths: paths, locationProbe: UnavailableStorageVolume())
+        #expect(try await offline.refresh(context).candidates.isEmpty)
+        for path in [operation, lock] {
+            let handle = try fs.openForReading(at: path)
+            try #require(flock(handle.fileDescriptor, LOCK_EX | LOCK_NB) == 0)
+            #expect(try await service.refresh(context).candidates.isEmpty)
+            await #expect(throws: (any Error).self) { try await service.cleanUp(item, context: context) }
+            try handle.close()
+        }
+        do {
+            let session = try SessionLock.acquire(paths: paths, game: "genshin")
+            defer { withExtendedLifetime(session) {} }
+            #expect(try await service.refresh(context).candidates.isEmpty)
+        }
+        record.pending = try PendingOperation(kind: .update, planID: SafeIdentifier("plan"),
+            planDigest: Digest(algorithm: .sha256, hex: String(repeating: "a", count: 64)), target: build)
+        try await store.save(record, for: "genshin")
+        #expect(try await service.refresh(context).candidates.isEmpty)
+        record.pending = nil
+        record.uninstalling = true
+        try await store.save(record, for: "genshin")
+        #expect(try await service.refresh(context).candidates.isEmpty)
+        record.uninstalling = false
+        try await store.save(record, for: "genshin")
+        try FileManager.default.moveItem(at: link, to: url.appendingPathComponent("saved"))
+        try fs.writeAtomically(payload, to: chunk)
+        await #expect(throws: (any Error).self) { try await service.cleanUp(item, context: context) }
+        #expect(try fs.itemType(at: chunk) == .regularFile)
+        try FileManager.default.createSymbolicLink(at: link.appendingPathComponent("alias"), withDestinationURL: url)
+        let fresh = try #require(try await service.refresh(context).candidates.first)
+        try await service.cleanUp(fresh, context: context)
+        #expect(try fs.itemType(at: directory) == nil)
+        #expect(try fs.itemType(at: operation) == nil)
+        for path in [record.executable, own, try SafeRelativePath("saved/chunk.bin")] {
+            #expect(try fs.readFile(at: path, maxBytes: payload.count) == payload)
+        }
+    }
+
+    @Test(arguments: ["genshin", "genshin-cn"])
+    func installedProfilesSurviveCleanupAndRuntimeChanges(game: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let paths = AppPaths(root: root), fs = try ContainedFileSystem(root: root)
+        let service = StorageInventory(paths: paths)
+        let context = StorageContext(region: .global, selectedRuntimeIDs: ["d3dmetal-current"],
+            pinnedRuntimeIDs: ["dxmt-pinned"])
+        // Slot 9 is from a newer build. Names are not bounded by the current picker or Int.
+        let slots = (2...9).map(String.init) + ["12", "999999999999999999999999"]
+        for slot in slots {
+            for runtime in ["d3dmetal-current", "dxmt-previous", "dxmt-pinned"] {
+                try fs.createDirectory(at: SafeRelativePath("Prefixes/\(game)-profile\(slot)-\(runtime)"))
+            }
+        }
+        let before = try await service.refresh(context).candidates.filter { $0.kind == .orphanedPrefix }
+        #expect(before.count == slots.count * 2)
+        #expect(before.allSatisfy { $0.gameID == game && $0.prefixIdentity?.hasSuffix("dxmt-pinned") == false })
+
+        try fs.createDirectory(at: SafeRelativePath("install"))
+        let install = try #require(try fs.pinDirectoryIfPresent(at: SafeRelativePath("install")))
+        let record = GameRecord(installPath: root.appendingPathComponent("install"), ownership: .created,
+            executable: try SafeRelativePath("game.exe"),
+            installed: InstalledBuild(tag: "1", buildID: "1", categories: [], voices: []),
+            installIdentity: try install.rootIdentity())
+        try await GameRecordStore(directory: paths.games).save(record, for: game)
+        let after = try await service.refresh(context)
+        #expect(after.candidates.allSatisfy { $0.kind != .orphanedPrefix })
+        for slot in [2, 9] {
+            let suffix = "profile\(slot)-dxmt-previous"
+            let stale = try #require(before.first { $0.prefixIdentity == suffix })
+            await #expect(throws: (any Error).self) { try await service.cleanUp(stale, context: context) }
+            #expect(try fs.itemType(at: SafeRelativePath("Prefixes/\(game)-\(suffix)")) == .directory)
+        }
+    }
+
     @Test func everyEditionIsListedAndOnlyOrphanPrefixesCanBeCleaned() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -65,7 +185,8 @@ struct StorageInventoryTests {
         try fs.createDirectory(at: SafeRelativePath("Prefixes/genshin-cn-old"))
         try fs.writeAtomically(Data([1]), to: SafeRelativePath("Logs/ordinary.log"))
         let context = StorageContext(region: .global, selectedRuntimeIDs: ["current"])
-        let service = StorageInventory(paths: paths, locationProbe: UnavailableStorageVolume())
+        let probe = UnavailableStorageVolume()
+        let service = StorageInventory(paths: paths, locationProbe: probe)
         let snapshot = try await service.refresh(context)
         let edition = try #require(snapshot.editions.first { $0.id == "genshin-cn" })
         #expect(edition.game == .unavailable)
@@ -76,9 +197,11 @@ struct StorageInventoryTests {
         let unknownSelection = StorageContext(region: .global, prefixSelectionKnown: false)
         #expect(try await service.refresh(unknownSelection).candidates.allSatisfy { $0.kind != .orphanedPrefix })
         let old = try #require(snapshot.candidates.first)
+        probe.visits.withLock { $0 = 0 }
         try fs.moveItem(at: SafeRelativePath("Prefixes/genshin-cn-old"), to: SafeRelativePath("Prefixes/saved"))
         try fs.createDirectory(at: SafeRelativePath("Prefixes/genshin-cn-old"))
         await #expect(throws: (any Error).self) { try await service.cleanUp(old, context: context) }
+        #expect(probe.visits.withLock { $0 } == 0)
         #expect(try fs.itemType(at: SafeRelativePath("Prefixes/genshin-cn-old")) == .directory)
     }
 
@@ -217,6 +340,10 @@ struct StorageInventoryTests {
         try await service.validateRuntimeCandidate(item, context: context)
         let newContext = StorageContext(region: .global, selectedRuntimeIDs: ["wine-old"], manifest: context.manifest)
         await #expect(throws: (any Error).self) { try await service.validateRuntimeCandidate(item, context: newContext) }
+        // A bundle this app does not list may use any of them.
+        try fs.writeAtomically(Data(), to: SafeRelativePath("Runtimes/bundles/dxmt-from-a-newer-app/.macgacha-bundle.json"))
+        #expect(try await service.refresh(context).candidates.allSatisfy { $0.kind != .runtimeVersion })
+        await #expect(throws: (any Error).self) { try await service.validateRuntimeCandidate(item, context: context) }
     }
 
     @Test(arguments: [false, true])
@@ -306,6 +433,7 @@ struct StorageInventoryTests {
     }
 }
 
-private struct UnavailableStorageVolume: GameLocationProbing {
-    func requireAvailable(at root: URL) throws { throw LauncherError.installVolumeUnavailable }
+private final class UnavailableStorageVolume: GameLocationProbing {
+    let visits = Mutex(0)
+    func requireAvailable(at root: URL) throws { visits.withLock { $0 += 1 }; throw LauncherError.installVolumeUnavailable }
 }

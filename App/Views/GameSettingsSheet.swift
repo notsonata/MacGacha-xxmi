@@ -13,7 +13,31 @@ struct GameSettingsSheet: View {
 
     @State private var showsFpsRisk = false
     @State private var customFpsTarget = false
+    @State private var preparingReset = false
+    @State private var resetPreview: WinePrefixResetPreview?
     @State private var confirmingPrefixReset = false
+    @State private var confirmingGameDataCopy = false
+    @State private var gameDataCopyResult: String?
+    private struct CopyCheck: Equatable {
+        let game: String
+        let slot: Int
+        let resetting: String?
+    }
+
+    private var copyCheck: CopyCheck {
+        CopyCheck(game: game.id, slot: settings.wrappedValue.profileSlot, resetting: model.prefixResetGame)
+    }
+
+    @State private var eligibleCopy: CopyCheck?
+    private var hasOlderGameDataPrefix: Bool { eligibleCopy == copyCheck }
+    @State private var page = Page.graphics
+
+    /// The sheet shows one page at a time. Audio appears only for games with a sound option.
+    enum Page: Hashable { case graphics, display, audio, advanced }
+
+    private var pages: [Page] {
+        [.graphics, .display] + (model.offersSurround(for: game.id) ? [.audio] : []) + [.advanced]
+    }
 
     private var settings: Binding<LaunchSettings> {
         Binding(
@@ -120,158 +144,226 @@ struct GameSettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Picker("Graphics", selection: settings.backend) {
-                        Text("D3DMetal", comment: "Graphics backend name; usually not translated").tag(RuntimeBackend.d3dmetal)
-                        Text("DXMT", comment: "Graphics backend name; usually not translated").tag(RuntimeBackend.dxmt)
-                    }
-                    .pickerStyle(.segmented)
-                    Picker("Frame limit", selection: settings.frameLimit) {
-                        Text("Off").tag(Int?.none)
-                        ForEach([30, 60, 90, 120], id: \.self) { fps in
-                            Text(fps.formatted()).tag(Int?.some(fps))
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    if offersDirectX12 {
-                        Toggle("DirectX 12", isOn: settings.directX12)
-                            .disabled(settings.wrappedValue.backend != .d3dmetal)
-                    }
-                } footer: {
-                    Text(graphicsFooter)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                MaintenanceTabs(selection: $page, items: pages) { page in
+                    Label { Text(Self.title(of: page)) } icon: { Image(systemName: Self.symbol(of: page)) }
                 }
-                if offersStarRailUnlock {
-                    Section {
-                        Toggle("Unlock 120 FPS", isOn: unlockFPS)
-                    } footer: {
-                        Text(unlockFooter)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                if model.offersGenshinFps(for: game.id) {
-                    Section {
-                        Toggle("Unlock frame rate", isOn: genshinFpsUnlock)
-                        if genshinFpsUnlock.wrappedValue {
-                            Picker("Target", selection: genshinFpsCustom) {
-                                Text(120.formatted()).tag(false)
-                                Text("Custom").tag(true)
+                .padding(.top, 14)
+                .padding(.bottom, 4)
+                Form {
+                    switch page {
+                    case .graphics:
+                        Section {
+                            Picker("Graphics", selection: settings.backend) {
+                                Text("D3DMetal", comment: "Graphics backend name; usually not translated").tag(RuntimeBackend.d3dmetal)
+                                Text("DXMT", comment: "Graphics backend name; usually not translated").tag(RuntimeBackend.dxmt)
                             }
                             .pickerStyle(.segmented)
-                            if customFpsTarget {
-                                TextField("Frames per second", value: genshinFpsTarget, format: .number,
-                                    prompt: Text(verbatim: "61–360"))
+                            Picker("Frame limit", selection: settings.frameLimit) {
+                                Text("Off").tag(Int?.none)
+                                ForEach([30, 60, 90, 120], id: \.self) { fps in
+                                    Text(fps.formatted()).tag(Int?.some(fps))
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            if offersDirectX12 {
+                                Toggle("DirectX 12", isOn: settings.directX12)
+                                    .disabled(settings.wrappedValue.backend != .d3dmetal)
+                            }
+                        } footer: {
+                            Text(graphicsFooter)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if offersStarRailUnlock {
+                            Section {
+                                Toggle("Unlock 120 FPS", isOn: unlockFPS)
+                            } footer: {
+                                Text(unlockFooter)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
                         }
-                    } footer: {
-                        genshinFpsFooter
-                    }
-                }
-                if model.offersSurround(for: game.id) {
-                    Section {
-                        Toggle("Surround sound", isOn: settings.surroundSound)
-                    } footer: {
-                        Text("The game mixes 7.1 audio. On headphones and AirPods it plays as Spatial Audio, and a 5.1 or 7.1 output gets the channels directly. Also pick surround output in the game's audio settings.")
+                        if model.offersGenshinFps(for: game.id) {
+                            Section {
+                                Toggle("Unlock frame rate", isOn: genshinFpsUnlock)
+                                if genshinFpsUnlock.wrappedValue {
+                                    Picker("Target", selection: genshinFpsCustom) {
+                                        Text(120.formatted()).tag(false)
+                                        Text("Custom").tag(true)
+                                    }
+                                    .pickerStyle(.segmented)
+                                    if customFpsTarget {
+                                        TextField("Frames per second", value: genshinFpsTarget, format: .number,
+                                            prompt: Text(verbatim: "61–360"))
+                                    }
+                                }
+                            } footer: {
+                                genshinFpsFooter
+                            }
+                        }
+                    case .display:
+                        if offersDisplayChoice {
+                            Section {
+                                Picker("Display", selection: displayID) {
+                                    Text("Main Display").tag(String?.none)
+                                    ForEach(model.connectedDisplays, id: \.id) { display in
+                                        Text(Self.name(of: display.name)).tag(String?.some(display.id))
+                                    }
+                                    if let missing = missingDisplay {
+                                        Text("\(Self.name(of: missing.name)) (Not Connected)",
+                                            comment: "A chosen display that is unplugged; the argument is its name")
+                                            .tag(String?.some(missing.id))
+                                    }
+                                }
+                            } footer: {
+                                Text(displayFooter)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Section {
+                            Toggle("Retina resolution", isOn: settings.retina)
+                        } footer: {
+                            Text("Sharper, but much heavier on the GPU.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Section {
+                            Toggle("Metal HUD", isOn: settings.metalHUD)
+                            if settings.wrappedValue.metalHUD {
+                                Picker("Contents", selection: settings.metalHUDContents) {
+                                    ForEach(MetalHUDContents.allCases, id: \.self) { Text(MetalHUDDisplayName.name(of: $0)).tag($0) }
+                                }
+                                if settings.wrappedValue.metalHUDContents == .custom {
+                                    ForEach(MetalHUDElement.allCases, id: \.self) { element in
+                                        Toggle(MetalHUDDisplayName.name(of: element), isOn: hudElement(element))
+                                            .padding(.leading, 12)
+                                    }
+                                }
+                                Picker("Position", selection: settings.metalHUDPosition) {
+                                    ForEach(MetalHUDPosition.allCases, id: \.self) { Text(MetalHUDDisplayName.name(of: $0)).tag($0) }
+                                }
+                                Picker("Size", selection: settings.metalHUDSize) {
+                                    ForEach(MetalHUDSize.allCases, id: \.self) { Text(MetalHUDDisplayName.name(of: $0)).tag($0) }
+                                }
+                                .pickerStyle(.segmented)
+                            }
+                        } footer: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Shows the frame rate, frame time and GPU load over the game from the next launch.")
+                                // The shortcut belongs to D3DMetal's own HUD menu, so DXMT only gets the switch.
+                                if settings.wrappedValue.backend == .d3dmetal {
+                                    Text("In the game, Shift-F9 hides or shows it. If F9 controls media on your keyboard, add Fn.")
+                                }
+                            }
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    }
-                }
-                if offersDisplayChoice {
-                    Section {
-                        Picker("Display", selection: displayID) {
-                            Text("Main Display").tag(String?.none)
-                            ForEach(model.connectedDisplays, id: \.id) { display in
-                                Text(Self.name(of: display.name)).tag(String?.some(display.id))
+                        }
+                    case .audio:
+                        Section {
+                            Toggle("Surround sound", isOn: settings.surroundSound)
+                        } footer: {
+                            Text("The game mixes 7.1 audio. On headphones and AirPods it plays as Spatial Audio, and a 5.1 or 7.1 output gets the channels directly. Also pick surround output in the game's audio settings.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    case .advanced:
+                        Section {
+                            WineProfilePicker(gameID: game.id)
+                        } footer: {
+                            Text(WineProfilePicker.explanation).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Section {
+                            Toggle("Compatibility patches", isOn: settings.compatibilityPatches)
+                        } footer: {
+                            Text(patchesFooter)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Section {
+                            LabeledContent {
+                                if model.prefixResetGame == game.id || preparingReset {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    VStack(alignment: .trailing) {
+                                        Button(model.gameDataCopyTitle) { confirmingGameDataCopy = true }
+                                            .disabled(!hasOlderGameDataPrefix)
+                                            .help(hasOlderGameDataPrefix ? "" : model.gameDataCopyNoOlderPrefix)
+                                        Button(model.prefixResetTitle, role: .destructive) { preparingReset = true }
+                                    }
+                                    .disabled(model.prefixResetBlocker(for: game.id) != nil)
+                                }
+                            } label: {
+                                Text("Wine prefix")
                             }
-                            if let missing = missingDisplay {
-                                Text("\(Self.name(of: missing.name)) (Not Connected)",
-                                    comment: "A chosen display that is unplugged; the argument is its name")
-                                    .tag(String?.some(missing.id))
-                            }
-                        }
-                    } footer: {
-                        Text(displayFooter)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Section {
-                    Toggle("Metal HUD", isOn: settings.metalHUD)
-                    if settings.wrappedValue.metalHUD {
-                        Picker("Contents", selection: settings.metalHUDContents) {
-                            ForEach(MetalHUDContents.allCases, id: \.self) { Text(MetalHUDDisplayName.name(of: $0)).tag($0) }
-                        }
-                        if settings.wrappedValue.metalHUDContents == .custom {
-                            ForEach(MetalHUDElement.allCases, id: \.self) { element in
-                                Toggle(MetalHUDDisplayName.name(of: element), isOn: hudElement(element))
-                                    .padding(.leading, 12)
-                            }
-                        }
-                        Picker("Position", selection: settings.metalHUDPosition) {
-                            ForEach(MetalHUDPosition.allCases, id: \.self) { Text(MetalHUDDisplayName.name(of: $0)).tag($0) }
-                        }
-                        Picker("Size", selection: settings.metalHUDSize) {
-                            ForEach(MetalHUDSize.allCases, id: \.self) { Text(MetalHUDDisplayName.name(of: $0)).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                    }
-                } footer: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Shows the frame rate, frame time and GPU load over the game from the next launch.")
-                        // The shortcut belongs to D3DMetal's own HUD menu, so DXMT only gets the switch.
-                        if settings.wrappedValue.backend == .d3dmetal {
-                            Text("In the game, Shift-F9 hides or shows it. If F9 controls media on your keyboard, add Fn.")
+                        } footer: {
+                            Text(model.prefixResetBlocker(for: game.id)?.reason
+                                ?? String(localized: "If the game stopped starting after a change, a fresh prefix often helps."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
-                Section {
-                    Toggle("Retina resolution", isOn: settings.retina)
-                } footer: {
-                    Text("Sharper, but much heavier on the GPU.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Section {
-                    Toggle("Compatibility patches", isOn: settings.compatibilityPatches)
-                } footer: {
-                    Text(patchesFooter)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Section {
-                    LabeledContent {
-                        if model.prefixResetGame == game.id {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Button(model.prefixResetTitle, role: .destructive) { confirmingPrefixReset = true }
-                                .disabled(model.prefixResetBlocker(for: game.id) != nil)
-                        }
-                    } label: {
-                        Text("Wine prefix")
-                    }
-                } footer: {
-                    Text(model.prefixResetBlocker(for: game.id)?.reason
-                        ?? String(localized: "If the game stopped starting after a change, a fresh prefix often helps."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                .formStyle(.grouped)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .formStyle(.grouped)
             .onAppear { customFpsTarget = model.genshinFpsTarget(for: game.id) != 120 }
-            .confirmationDialog(model.prefixResetTitle, isPresented: $confirmingPrefixReset) {
+            // A reset removes prefixes, so the check repeats when a reservation ends.
+            .task(id: copyCheck) {
+                let check = copyCheck
+                eligibleCopy = nil
+                guard check.resetting == nil, await model.hasOlderGameDataPrefix(check.game),
+                    !Task.isCancelled, check == copyCheck else { return }
+                eligibleCopy = check
+            }
+            .task(id: preparingReset) {
+                guard preparingReset else { return }
+                defer { preparingReset = false }
+                do {
+                    let preview = try await model.winePrefixResetPreview(game.id)
+                    try Task.checkCancellation()
+                    resetPreview = preview
+                    confirmingPrefixReset = true
+                } catch { if launcherError(error) != .cancelled { model.show(error) } }
+            }
+            .confirmationDialog(model.prefixResetTitle, isPresented: $confirmingPrefixReset, presenting: resetPreview) { preview in
                 Button("Reset", role: .destructive) {
                     Task {
-                        do { try await model.resetWinePrefix(game.id) }
+                        do { try await model.resetWinePrefix(game.id, preview: preview) }
                         catch { if launcherError(error) != .cancelled { model.show(error) } }
                     }
                 }
+            } message: { preview in
+                if preview.profileSlots.isEmpty {
+                    Text(model.prefixResetConfirmation)
+                } else {
+                    let slots = preview.profileSlots.formatted(.list(type: .and))
+                    Text("\(model.prefixResetConfirmation)\n\nAffected profiles — \(slots) · \(ByteSize.text(preview.allocatedBytes))")
+                }
+            }
+            .confirmationDialog(model.gameDataCopyTitle, isPresented: $confirmingGameDataCopy) {
+                Button(model.gameDataCopyConfirmButton) {
+                    Task {
+                        do {
+                            let found = try await model.requestGameDataCopy(game.id)
+                            gameDataCopyResult = found ? model.gameDataCopyRequested : model.gameDataCopyNoOlderPrefix
+                        } catch {
+                            if launcherError(error) != .cancelled { model.show(error) }
+                        }
+                    }
+                }
             } message: {
-                Text(model.prefixResetConfirmation)
+                Text(model.gameDataCopyConfirmation)
+            }
+            .alert(
+                gameDataCopyResult ?? "",
+                isPresented: Binding(
+                    get: { gameDataCopyResult != nil },
+                    set: { if !$0 { gameDataCopyResult = nil } }
+                )
+            ) {
+                Button("OK") {}
             }
             .sheet(isPresented: $showsFpsRisk) {
                 FpsRiskSheet(gameName: game.name) {
@@ -279,31 +371,63 @@ struct GameSettingsSheet: View {
                     do { try model.setGenshinFpsUnlock(true, for: game.id) } catch { model.show(error) }
                 }
             }
-            .navigationTitle(Text("\(game.name) Settings", comment: "Sheet title; the argument is the game's name"))
+            // The tabs sit at the top like Dependencies, and the art behind the sheet names the game.
+            .toolbar(removing: .title)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
         }
-        .frame(width: 520)
-        // Fits its content up to the height the launcher window leaves it, and scrolls
-        // beyond that, so the last sections never end up below the window or the Dock.
-        .frame(maxHeight: maxHeight)
-        .fixedSize(horizontal: false, vertical: true)
+        // One size for every page, like Dependencies, so switching pages doesn't resize the
+        // sheet. It stays within the height the launcher window leaves it, and longer pages scroll.
+        .frame(width: 600, height: min(560, maxHeight))
+    }
+
+    private static func symbol(of page: Page) -> String {
+        switch page {
+        case .graphics: "cube.transparent"
+        case .display: "display"
+        case .audio: "speaker.wave.2"
+        case .advanced: "gearshape.2"
+        }
+    }
+
+    private static func title(of page: Page) -> String {
+        switch page {
+        case .graphics: String(localized: "Graphics", comment: "Game settings page")
+        case .display: String(localized: "Display", comment: "Game settings page")
+        case .audio: String(localized: "Audio", comment: "Game settings page")
+        case .advanced: String(localized: "Advanced", comment: "Game settings page")
+        }
     }
 
     private var graphicsFooter: String {
         var text = String(localized: "The frame limit is set in the graphics layer, not in the game. Changes apply the next time you press Play.")
+        if let mismatch = frameLimitMismatch {
+            let hz = mismatch.refreshHz.formatted(.number.precision(.fractionLength(0...1)))
+            text = String(localized: "This display runs at \(hz) Hz, which \(mismatch.limit) FPS doesn't divide evenly, so the graphics layer would hold frames longer and the game would run slower. MacGacha leaves the limit to the game on this display. Changes apply the next time you press Play.",
+                comment: "First argument is the display refresh rate, second is the frame limit")
+        }
         if offersDirectX12, settings.wrappedValue.backend != .d3dmetal {
             text = String(localized: "DirectX 12 needs D3DMetal. \(text)", comment: "The argument is the general note about graphics settings")
         }
         return text
     }
 
+    /// The saved display (or the main one) and a frame limit that wouldn't divide its refresh rate.
+    private var frameLimitMismatch: (limit: Int, refreshHz: Double)? {
+        let value = settings.wrappedValue
+        guard let limit = value.frameLimit,
+            let selected = ConnectedDisplay.selection(in: model.connectedDisplays, for: value.display),
+            let refresh = model.connectedDisplays[selected.index].refreshHz,
+            !FrameLimitPolicy.backendCapApplies(limit: limit, refreshHz: refresh) else { return nil }
+        return (limit, refresh)
+    }
+
     private var unlockFooter: String {
         let value = settings.wrappedValue
-        if value.unlockFPS, let limit = value.frameLimit, limit < value.unlockTarget {
+        if value.unlockFPS, let limit = value.frameLimit, limit < value.unlockTarget, frameLimitMismatch == nil {
             return String(localized: "The frame limit is \(limit) FPS, so the game won't go above it. Set the limit to 120 or Off to play at 120 FPS.",
                 comment: "The argument is the current frame limit")
         }
@@ -314,7 +438,7 @@ struct GameSettingsSheet: View {
         let value = settings.wrappedValue
         let on = genshinFpsUnlock.wrappedValue
         return VStack(alignment: .leading, spacing: 4) {
-            if on, let limit = value.frameLimit, limit < value.unlockTarget {
+            if on, let limit = value.frameLimit, limit < value.unlockTarget, frameLimitMismatch == nil {
                 Text("The frame limit is \(limit) FPS, so the game won't go above it. Raise the limit or set it to Off.",
                     comment: "The argument is the current frame limit")
             }

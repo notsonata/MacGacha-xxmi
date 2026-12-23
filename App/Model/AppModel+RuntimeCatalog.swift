@@ -38,12 +38,38 @@ struct RuntimeInstallContext: Sendable {
             guard catalogSelectionGeneration == selectionGeneration else { return }
             applyRuntimeCatalog(result)
             try await scanAndApply()
+            await followRecommendedRuntimeVersions(withinRefresh: true)
         } catch {
             guard catalogSelectionGeneration == selectionGeneration else { return }
             // A rename may have published before an fsync error. Re-read the
             // shared authority before releasing any mutation reservation.
             await reconcileRuntimeCatalog()
             if force && !Task.isCancelled { show(error) }
+        }
+    }
+    /// A choice with no installed copy follows the catalog recommendation,
+    /// so a first install takes the current version. The
+    /// catalog reservation keeps setup from installing the old one meanwhile.
+    /// The mod-verified bundle keeps its selection while a supported game injects,
+    /// even before it is installed: a newer Wine would make every modded launch fail.
+    func followRecommendedRuntimeVersions(withinRefresh: Bool = false) async {
+        // A concurrent refresh could apply its older result over this one.
+        guard let catalogAccess, let current = runtimeCatalog, canChangeRuntimeCatalog,
+            withinRefresh || !runtimeCatalogRefreshing else { return }
+        let installedIDs = Set(installed.compactMap { try? SafeIdentifier("\($0.kind.idPrefix)-\($0.version)") })
+        guard current.followingRecommendedVersions(installedBundleIDs: Set(installedBundles.keys.compactMap { try? SafeIdentifier($0) }),
+            installedComponentIDs: installedIDs) != nil else { return }
+        let id = "follow-recommended-versions"
+        runtimeCatalogMutationID = id; catalogSelectionGeneration = UUID()
+        defer { if runtimeCatalogMutationID == id { runtimeCatalogMutationID = nil } }
+        // Earlier mod writes drain under the reservation, so a switch turned on just now counts.
+        for task in Array(modSupportTasks.values) { await task.value }
+        let protected = await modSupportProtectedRuntimeBundleIDs()
+        do { applyRuntimeCatalog(try await catalogAccess.followRecommendedVersions(keeping: protected)) }
+        catch {
+            if let publication = error as? RuntimeCatalogPublicationFailure, let actual = publication.persistedSnapshot {
+                applyRuntimeCatalog(actual)
+            } else { await reconcileRuntimeCatalog() }
         }
     }
     func reconcileRuntimeCatalog() async {

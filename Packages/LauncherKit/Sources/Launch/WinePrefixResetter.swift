@@ -5,7 +5,11 @@ import LauncherCore
 import RuntimeManager
 
 public protocol WinePrefixResetting: Sendable {
-    func reset(game: String) async throws
+    func preview(game: String) async throws -> WinePrefixResetPreview
+    func reset(game: String, preview: WinePrefixResetPreview?) async throws
+    func requestGameDataCopy(game: String, profile: AccountProfile) async throws -> Int
+    /// Read-only count of this profile's prefixes with a registry, the current one included.
+    func gameDataPrefixCount(game: String, profile: AccountProfile) async throws -> Int
 }
 
 public struct WinePrefixResetter: WinePrefixResetting {
@@ -26,7 +30,11 @@ public struct WinePrefixResetter: WinePrefixResetting {
         self.log = EventLog(directory: paths.logs)
     }
 
-    public func reset(game: String) async throws {
+    public func preview(game: String) async throws -> WinePrefixResetPreview {
+        try await BlockingIO.run { try prefixes.resetPreview(game: game) }
+    }
+
+    public func reset(game: String, preview: WinePrefixResetPreview? = nil) async throws {
         let count = try await BlockingIO.run {
             guard GameDefinition.find(game) != nil else { throw LauncherError.io("Unknown game edition") }
             let session = try SessionLock.acquire(paths: paths, game: game)
@@ -37,8 +45,52 @@ public struct WinePrefixResetter: WinePrefixResetting {
             defer { withExtendedLifetime(pins) {} }
             try LaunchMutationBarrier.requireNoJournal(paths: paths, game: game)
             try beforeReset()
-            return try prefixes.resetPrefixes(game: game)
+            return try prefixes.resetPrefixes(game: game, preview: preview)
         }
         log.post(.info, "launch", "Wine prefixes reset", metadata: ["game": game, "count": String(count)])
+    }
+
+    public func requestGameDataCopy(game: String, profile: AccountProfile) async throws -> Int {
+        let count = try await BlockingIO.run {
+            guard GameDefinition.find(game) != nil else { throw LauncherError.io("Unknown game edition") }
+            let session = try SessionLock.acquire(paths: paths, game: game)
+            defer { withExtendedLifetime(session) {} }
+            try LaunchMutationBarrier.requireNoJournal(paths: paths, game: game)
+            guard let scan = try scanPrefixes(game: game, profile: profile) else { return 0 }
+            for marker in scan.markers { try scan.fs.removeFile(at: marker) }
+            // Only the count is returned, so excluding the newest registry needs no sort.
+            return max(0, scan.registries - 1)
+        }
+        log.post(.info, "gameData", "requested",
+            metadata: ["outcome": "requested", "sources": String(count), "values": "0", "albumEntries": "0"])
+        return count
+    }
+
+    public func gameDataPrefixCount(game: String, profile: AccountProfile) async throws -> Int {
+        try await BlockingIO.run {
+            guard GameDefinition.find(game) != nil else { throw LauncherError.io("Unknown game edition") }
+            return try scanPrefixes(game: game, profile: profile)?.registries ?? 0
+        }
+    }
+
+    private func scanPrefixes(game: String, profile: AccountProfile) throws -> (fs: ContainedFileSystem, registries: Int, markers: [SafeRelativePath])? {
+        let app = try ContainedFileSystem(root: paths.root)
+        guard let fs = try app.pinDirectoryIfPresent(at: SafeRelativePath("Prefixes")) else { return nil }
+        let namespace = profile.prefixNamespace(for: game)
+        var registries = 0
+        var markers: [SafeRelativePath] = []
+        for prefix in try fs.contentsOfRootDirectory() {
+            try Task.checkCancellation()
+            guard GameDataTransfer.isSourcePrefixName(prefix.description, gameID: namespace),
+                  try fs.itemType(at: prefix, allowingLeafSymlink: true) == .directory else { continue }
+            let registry = try SafeRelativePath("\(prefix)/user.reg")
+            if try fs.modificationDate(at: registry) != nil { registries += 1 }
+            let marker = try SafeRelativePath("\(prefix)/\(GameDataTransfer.markerName)")
+            if let type = try fs.itemType(at: marker, allowingLeafSymlink: true) {
+                guard type == .regularFile else { throw LauncherError.unsafePath(marker.description) }
+                markers.append(marker)
+            }
+        }
+        return (fs, registries, markers)
     }
 }

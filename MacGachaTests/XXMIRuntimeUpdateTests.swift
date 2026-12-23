@@ -51,11 +51,14 @@ import RuntimeManager
     @Test func updatesForOtherBackendsStillProceedWhileModsInject() async throws {
         let f = try await BundleUpgradeFixture.make()
         try await setInjection(true, f)
-        let oldDXMT = try #require(selected(f, .dxmt))
-        let newDXMT = "dxmt-wine11.20mg1.0-dxmt0.80"
-        try #require(oldDXMT != newDXMT)
+        let oldDXMT = "dxmt-wine11.0-dxmt0.80", newDXMT = "dxmt-wine11.20mg1.0-dxmt0.80"
+        // DXMT was not installed at startup, so it already follows the recommendation.
+        try await waitForCatalogModel { selected(f, .dxmt) == newDXMT && f.model.runtimeCatalogMutationID == nil }
         try f.publish(oldDXMT)
         try await f.model.scanAndApply()
+        f.model.useRuntimeVersion(oldDXMT, pinned: false)
+        await f.model.catalogMutationTask?.value
+        try #require(selected(f, .dxmt) == oldDXMT)
         var events = f.services.installEvents.stream.makeAsyncIterator()
         f.model.autoUpdateDependencies = true
         #expect(await events.next() == newDXMT)
@@ -168,6 +171,7 @@ import RuntimeManager
         #expect(selected(f) == f.new)
         let store = RuntimeAutomaticUpdateStore(paths: f.paths)
         try await BlockingIO.run { try store.recordVerifiedSession(bundleID: f.new, componentIDs: [], confirmedRunningSeconds: 120, sessionID: UUID()) }
+        await f.model.captureDependencyCleanupProofs()
 
         try await setInjection(true, f)
         f.model.scheduleDependencyAutoUpdates()
@@ -181,6 +185,24 @@ import RuntimeManager
         #expect(f.services.snapshot.bundles[f.old] == nil)
         #expect(f.services.snapshot.bundles[f.new] != nil)
         #expect(try await BlockingIO.run { try store.load().replacements.isEmpty })
+    }
+
+    enum ModState: CaseIterable { case off, injecting, unreadable }
+
+    /// A choice with no installed copy follows the recommendation, except the
+    /// verified bundle while a game injects or its mod state cannot be read.
+    @Test(arguments: ModState.allCases) func firstInstallFollowsTheRecommendationOnlyWithoutMods(state: ModState) async throws {
+        let f = try await BundleUpgradeFixture.make()
+        if state != .off { try await setInjection(true, f) }
+        if state == .unreadable {
+            try Data("not json".utf8).write(to: f.paths.root.appendingPathComponent("XXMI/Games/starrail/state.json"))
+        }
+        f.services.state.withLock { $0.bundles = [:] }
+        try await f.model.scanAndApply()
+        await f.model.followRecommendedRuntimeVersions()
+        if state == .off { #expect(selected(f) != f.old) } else { #expect(selected(f) == f.old) }
+        #expect(selected(f, .dxmt) == "dxmt-wine11.20mg1.0-dxmt0.80")
+        #expect(f.model.runtimeCatalogMutationID == nil)
     }
 
     @Test func consentSetupCannotCaptureATargetWhileInjectionIsBeingEnabled() async throws {

@@ -333,6 +333,14 @@ private func stopping(at step: NativeProxyFileStep) -> NativeProxyFiles {
         #expect(try n.system32Listing() == n.baseline)
     }
 
+    /// RuntimeManager can't see the slot list, so this keeps its accepted names in step.
+    @Test func overrideOwnershipCoversEveryGlobalZZZWineProfile() {
+        for profile in AccountProfile.allCases {
+            #expect(NativeProxyOverrideOwnership.covers(prefixNamespace: profile.prefixNamespace(for: "zzz")))
+            #expect(!NativeProxyOverrideOwnership.covers(prefixNamespace: profile.prefixNamespace(for: "zzz-cn")))
+        }
+    }
+
     @Test func newZZZHookRunnerSnapshotIsRefusedAndDiscarded() async throws {
         let n = try await NativeFixture()
         let hook = LaunchInjectionConfiguration(runnerURL: n.configuration.runnerURL, injectorURL: n.configuration.injectorURL,

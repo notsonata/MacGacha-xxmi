@@ -19,6 +19,19 @@ private func resolve(_ game: String, settings: LaunchSettings? = nil, components
         componentRoots: components, baseEnvironment: base)
 }
 
+@Test(arguments: [RuntimeBackend.dxmt, .d3dmetal])
+func nativeDisplayRoutingOnlyForPetitPlanetOnD3DMetal(backend: RuntimeBackend) throws {
+    for game in GameDefinition.all {
+        var settings = LaunchSettings.defaults(for: game.id)
+        settings.backend = backend
+        settings.compatibilityPatches = false
+        let launch = try resolve(game.id, settings: settings,
+            base: ["MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING": "inherited"])
+        let expected: String? = game.family == .petitPlanet && backend == .d3dmetal ? "1" : nil
+        #expect(launch.environment["MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING"] == expected)
+    }
+}
+
 @Test(arguments: [RuntimeBackend.dxmt, .d3dmetal], [false, true])
 func metalHUDEnvironmentIsExplicitForEveryEdition(backend: RuntimeBackend, enabled: Bool) throws {
     for game in GameDefinition.all.map(\.id) {
@@ -84,7 +97,20 @@ func metalHUDOptionsResolveExactly(backend: RuntimeBackend, enabled: Bool) throw
     #expect(value.copyIfPresent.first?.toSystem32 == "HoYoKProtect.sys")
     #expect(value.requiredComponents == [.steamShim])
     #expect(value.preparation == PreparationRequest(retina: false, steamShim: roots[.steamShim], dxmtExtras: [], nvidiaKeys: false,
-        windowsVersion: .win11, wpfSoftwareRendering: true))
+        windowsVersion: .win11, wpfSoftwareRendering: true,
+        gameData: GameDataTransferRequest(gameID: "genshin", product: "Genshin Impact", installRoot: installRoot, albumDataDirectory: nil)))
+}
+
+@Test(arguments: GameDefinition.all) func gameDataTransferIsScopedToEachEdition(game: GameDefinition) throws {
+    var settings = LaunchSettings.defaults(for: game.id)
+    settings.compatibilityPatches = false
+    let request = try #require(resolve(game.id, settings: settings).preparation.gameData)
+    #expect(request.gameID == game.id)
+    #expect(request.product == game.unityLogProductName)
+    #expect(request.installRoot == installRoot)
+    let expectedAlbum = game.family == .petitPlanet ? "PetitPlanet_Data/Persistent/PhData" : nil
+    #expect(request.albumDataDirectory == expectedAlbum)
+    if game.id == "petit-planet" { #expect(request.product == "PetitPlanet") }
 }
 
 @Test func starRailDefaults() throws {
@@ -272,4 +298,19 @@ func windows11ProfileIsScopedAndIndependentOfPatches(game: String, backend: Runt
         let value = try resolve(game, settings: settings, components: components)
         #expect(value.preparation.windowsVersion == (["genshin", "zzz", "genshin-cn", "zzz-cn"].contains(game) ? .win11 : nil))
     }
+}
+
+@Test func gameDataTransferUsesSelectedAccount() throws {
+    var settings = LaunchSettings.defaults(for: "starrail")
+    settings.profileSlot = 2
+    let launch = try resolve("starrail", settings: settings)
+    #expect(launch.preparation.gameData?.gameID == "starrail-profile2")
+}
+
+@Test func unknownProfileCannotResolveToAnotherAccount() throws {
+    var settings = LaunchSettings.defaults(for: "starrail")
+    settings.profileSlot = 9
+    #expect(throws: LauncherError.self) { try resolve("starrail", settings: settings) }
+    settings.profileSlot = 1
+    #expect(try resolve("starrail", settings: settings).preparation.gameData?.gameID == "starrail")
 }

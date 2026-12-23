@@ -11,6 +11,14 @@ protocol RuntimeCatalogAccess: Sendable {
     func persistSelection() async throws -> RuntimeCatalogSnapshot
     func refresh(force: Bool) async throws -> RuntimeCatalogSnapshot
     func activate(_ selections: RuntimeCatalogSelections) async throws -> RuntimeCatalogSnapshot
+    /// Moves unpinned choices with no installed copy to the recommendation,
+    /// except the bundles in `keeping`, which count as installed.
+    func followRecommendedVersions(keeping: Set<String>) async throws -> RuntimeCatalogSnapshot
+}
+
+extension RuntimeCatalogAccess {
+    func followRecommendedVersions(keeping: Set<String>) async throws -> RuntimeCatalogSnapshot { try await snapshot() }
+    func followRecommendedVersions() async throws -> RuntimeCatalogSnapshot { try await followRecommendedVersions(keeping: []) }
 }
 
 actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
@@ -18,7 +26,8 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
     private let services: any RuntimeServices
     private let baseline: RuntimeManifest?
     private let catalogStore: RuntimeCatalogStore?
-    private let fetch: @Sendable () async throws -> RuntimeSignedCatalog
+    /// Takes the cached revision, if any, so the primary source can be skipped when it is behind.
+    private let fetch: @Sendable (UInt64?) async throws -> RuntimeSignedCatalog
     private let signatureVerifier: RuntimeCatalogSignatureVerifier?
     private let now: @Sendable () -> Date
     private let unavailableOptionalHelpers: Set<ComponentKind>
@@ -35,10 +44,10 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
         self.paths = paths; self.services = services; self.baseline = baseline; self.now = now; self.catalogStore = store
         self.signatureVerifier = signatureVerifier
         unavailableOptionalHelpers = SurroundAudio.isSupported(on: operatingSystemVersion) ? [] : [.surroundAudio]
-        if let fetch { self.fetch = { RuntimeSignedCatalog(body: try await fetch(), signature: Data()) }; ownedHTTP = nil }
+        if let fetch { self.fetch = { _ in RuntimeSignedCatalog(body: try await fetch(), signature: Data()) }; ownedHTTP = nil }
         else if let url = Self.debugCatalogURL(arguments: arguments) {
             ownedHTTP = nil
-            self.fetch = {
+            self.fetch = { _ in
                 try await BlockingIO.run {
                     let fs = try ContainedFileSystem(root: url.deletingLastPathComponent())
                     let body = try fs.readFile(at: SafeRelativePath(url.lastPathComponent), maxBytes: RuntimeCatalogFetcher.byteLimit)
@@ -50,7 +59,7 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
         }
         else {
             let owned = CatalogHTTPClient(); ownedHTTP = owned
-            self.fetch = { try await RuntimeCatalogFetcher(client: owned.client).fetchSigned() }
+            self.fetch = { try await RuntimeCatalogFetcher(client: owned.client).fetchSigned(verifier: signatureVerifier, minimumRevision: $0) }
         }
     }
     deinit { construction?.cancel(); refreshing?.cancel() }
@@ -101,7 +110,7 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
                 return age.isFinite && age >= 0 && age < 24 * 60 * 60
             }
             if !force && recent == true, let current { return current }
-            let metadata = try await fetch()
+            let metadata = try await fetch(current?.catalog.revision)
             try Task.checkCancellation()
             let result = try await service.accept(metadata: metadata.body, signature: metadata.signature)
             try await BlockingIO.run {
@@ -124,6 +133,23 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
             installedBundleIDs: Set(bundles.keys.compactMap { try? SafeIdentifier($0) }),
             installedComponentIDs: Self.componentIDs(scan, manifest: current.catalog.manifest),
             unavailableOptionalHelpers: unavailableOptionalHelpers)
+    }
+    /// The caller holds the catalog mutation reservation, so no setup can be
+    /// installing the version this pass treats as absent. A busy store skips it.
+    func followRecommendedVersions(keeping: Set<String>) async throws -> RuntimeCatalogSnapshot {
+        let service = try await service(), current = try await service.snapshot()
+        let scan: RuntimeScan, bundles: [String: InstalledRuntimeBundle]
+        do {
+            scan = try await services.scan()
+            bundles = try await services.scanBundles(current.catalog.manifest)
+        }
+        catch {
+            if error is CancellationError || (error as? LauncherError) == .cancelled { throw error }
+            return current
+        }
+        try Task.checkCancellation()
+        return try await service.followRecommendedVersions(installedBundleIDs: Set(keeping.union(bundles.keys).compactMap { try? SafeIdentifier($0) }),
+            installedComponentIDs: Self.componentIDs(scan, manifest: current.catalog.manifest))
     }
     private static func componentIDs(_ scan: RuntimeScan, manifest: RuntimeManifest) -> Set<SafeIdentifier> {
         Set(manifest.components.filter { component in

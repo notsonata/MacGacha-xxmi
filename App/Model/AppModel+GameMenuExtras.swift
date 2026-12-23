@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import AppKit
 import Foundation
 import GameLibrary
+import Launch
 import LauncherCore
+import RuntimeManager
 
 /// Confirmation presentation belongs to the settings view. The action rechecks
 /// every guard after confirmation and retains its reservation until I/O joins.
@@ -47,11 +50,27 @@ struct DockGame: Identifiable, Equatable {
         } catch { return nil }
     }
 
+    /// Reveals the edition's newest session log, or the Logs folder when it has none yet.
+    func showSessionLogs(for id: String) {
+        let logs = paths.logs
+        Task {
+            let newest = try? await BlockingIO.run { try LaunchLogFiles.latestSessionLogURL(for: id, in: logs) }
+            NSWorkspace.shared.activateFileViewerSelecting([newest ?? logs])
+        }
+    }
+
     var screenshotsMenuTitle: String { String(localized: "Open Screenshots") }
     var prefixResetTitle: String { String(localized: "Reset Wine Prefix…") }
+    var gameDataCopyTitle: String { String(localized: "Copy Game Data from Older Prefixes…") }
+    var gameDataCopyConfirmation: String {
+        String(localized: "The next time you play, MacGacha copies this game’s settings and album entries that exist only in older Wine prefixes. Nothing in the current prefix is overwritten and the older prefixes stay unchanged.")
+    }
+    var gameDataCopyConfirmButton: String { String(localized: "Copy") }
+    var gameDataCopyRequested: String { String(localized: "Game data will be copied the next time you play.") }
+    var gameDataCopyNoOlderPrefix: String { String(localized: "No older Wine prefix of this game was found.") }
     var screenshotsHelp: String { String(localized: "Screenshots you take in game appear here") }
     var prefixResetConfirmation: String {
-        String(localized: "The Wine prefix will be recreated the next time you play. In-prefix settings, including Star Rail’s saved frame rate, will be reset. Game files, saved logins in the game folder and launcher settings are kept.")
+        String(localized: "This resets all Wine profiles for this edition of the game and deletes all settings and data in their prefixes. Game files, saved logins in the game folder and launcher settings are kept.")
     }
 
     func prefixResetBlocker(for id: String) -> PrefixResetBlocker? {
@@ -68,11 +87,39 @@ struct DockGame: Identifiable, Equatable {
         return nil
     }
 
-    func resetWinePrefix(_ id: String) async throws {
+    func winePrefixResetPreview(_ id: String) async throws -> WinePrefixResetPreview {
+        if let blocker = prefixResetBlocker(for: id) { throw LauncherError.busy(blocker.reason) }
+        return try await prefixResetter.preview(game: id)
+    }
+
+    func resetWinePrefix(_ id: String, preview: WinePrefixResetPreview? = nil) async throws {
+        try await withPrefixReservation(id) {
+            try await prefixResetter.reset(game: id, preview: preview)
+        }
+    }
+
+    func requestGameDataCopy(_ id: String) async throws -> Bool {
+        let profile = try launchSettings(for: id).requireProfile()
+        return try await withPrefixReservation(id) {
+            try await prefixResetter.requestGameDataCopy(game: id, profile: profile) > 0
+        }
+    }
+
+    /// The current prefix counts as one of the profile's prefixes, so copying needs at least two.
+    /// A game that has not created its current prefix yet copies on first Play without a request.
+    func hasOlderGameDataPrefix(_ id: String) async -> Bool {
+        guard let profile = launchSettings(for: id).accountProfile else { return false }
+        return ((try? await prefixResetter.gameDataPrefixCount(game: id, profile: profile)) ?? 0) > 1
+    }
+
+    private func withPrefixReservation<Result>(_ id: String, _ operation: @MainActor () async throws -> Result) async throws -> Result {
         if let blocker = prefixResetBlocker(for: id) { throw LauncherError.busy(blocker.reason) }
         prefixResetGame = id
-        defer { prefixResetGame = nil; scheduleDependencyAutoUpdates() }
-        try await prefixResetter.reset(game: id)
+        defer {
+            prefixResetGame = nil
+            scheduleDependencyAutoUpdates()
+        }
+        return try await operation()
     }
 
     var dockGames: [DockGame] {
@@ -88,7 +135,11 @@ struct DockGame: Identifiable, Equatable {
     }
 
     func canPlayFromDock(_ id: String) -> Bool {
-        guard visibleGames.contains(where: { $0.id == id }), installedRecordForPlay(id) != nil,
+        visibleGames.contains(where: { $0.id == id }) && canPlayInstalledGame(id)
+    }
+
+    func canPlayInstalledGame(_ id: String) -> Bool {
+        guard installedRecordForPlay(id) != nil,
             (!isStarting || localLaunchReady), launchStartupError == nil,
             prefixResetGame == nil, !gameMoveRecoveryReservation, languageRestart == nil, !updater.isInstallingUpdate,
             !runtimeCatalogUnavailable, runtimeCatalogMutationID == nil, launchSlotOwner == nil, launchTasks.isEmpty,
@@ -99,5 +150,7 @@ struct DockGame: Identifiable, Equatable {
     func playFromDock(_ id: String) {
         guard canPlayFromDock(id) else { return }
         play(id)
+        // Like shortcut Play, a refused Dock launch must surface its error even without a window.
+        if !liveLaunchGames.contains(id) { revealLauncher(selecting: id) }
     }
 }

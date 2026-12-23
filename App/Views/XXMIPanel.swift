@@ -5,6 +5,34 @@ import ModSupport
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The XXMI panel over the art, for the selected game only.
+struct XXMISheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let gameID: String
+
+    var body: some View {
+        NavigationStack {
+            XXMIPanel(gameID: gameID)
+                .toolbar {
+                    // The confirmation slot shows a single button on macOS, so Apply gets its own
+                    // item; the trailing Done stays the default and sits right after it.
+                    if model.canApplyModsToRunningGame(gameID: gameID) {
+                        ToolbarItem {
+                            Button("Apply Mods to Running Game") { model.applyModsToRunningGame(gameID: gameID) }
+                                .disabled(model.isModSupportBusy(for: gameID))
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+        }
+        .modifier(RuntimeFlowSheets(active: true))
+        .frame(minWidth: 760, idealWidth: 820, minHeight: 520, idealHeight: 620)
+    }
+}
+
 /// Manages the bundled XXMI compatibility package and the user's mod library.
 /// Every supported game has its own package, settings and mod library; other
 /// selections explain why they are unavailable.

@@ -9,10 +9,12 @@ import SwiftUI
 
 /// Sheets that act on one game, opened from its footer.
 enum GameSheet: Identifiable, Hashable {
+    case profileName(String, AccountProfile)
     case install(String), voices(String), settings(String), setup(String), rosetta(String), wishExport(String), launchDetails(String)
 
     var id: String {
         switch self {
+        case .profileName(let game, let profile): "profile-name-\(game)-\(profile.rawValue)"
         case .install(let game): "install-\(game)"
         case .voices(let game): "voices-\(game)"
         case .settings(let game): "settings-\(game)"
@@ -70,6 +72,9 @@ struct GameFooter: View {
                 }
                 if installedVersion != nil || showsServerPicker {
                     HStack(spacing: 8) {
+                        if installedVersion != nil, model.showsProfileMenu(game.id) {
+                            WineProfileMenu(gameID: game.id, gameSheet: $gameSheet, compact: true)
+                        }
                         if showsServerPicker {
                             HonkaiServerPicker()
                         }
@@ -94,6 +99,7 @@ struct GameFooter: View {
                     }
                     .transition(.opacity)
                 }
+                UpdatePlayControl(game: game)
                 if let held = state.spaceShortage?.heldByMacOS {
                     PurgeableSpaceHint(bytes: held)
                         .foregroundStyle(.white.opacity(0.85))
@@ -342,7 +348,8 @@ struct GameFooter: View {
                 if model.gameMovePhase(for: game.id) != nil {
                     return String(localized: "Keep MacGacha open — if you cancel, the game stays where it is")
                 }
-                return String(localized: "Keep MacGacha open — you can pause and resume any time")
+                // The button already shows progress and Pause. Hovering it adds the details.
+                return ""
             }
         }
         switch action {
@@ -412,8 +419,22 @@ struct GameFooter: View {
             String(localized: "Surround sound wasn't available for this launch, so the game used stereo")
         case .fpsUnlockUnavailable:
             String(localized: "The frame-rate unlock didn't apply this time, so the game ran at its normal frame rate")
+        case .frameLimitLeftToGame:
+            // Informational, so a hosts-file warning wins. It follows the current display and settings,
+            // so it disappears once the chosen display's refresh rate divides the limit.
+            hostsNote ?? frameLimitNote
         case nil: hostsNote
         }
+    }
+
+    /// The frame-limit note for the display the game would use now, or nil when the limit divides its refresh rate.
+    private var frameLimitNote: String? {
+        guard let limit = model.launchSettings(for: game.id).frameLimit,
+            !model.frameLimitDividesRefresh(for: game.id),
+            let refresh = model.displayRefresh(for: game.id) else { return nil }
+        let refreshHz = Int(refresh.rounded())
+        return String(localized: "\(limit) FPS doesn't divide this display's \(refreshHz) Hz, so the game's own frame limit applied",
+            comment: "Footer note. First argument is the frame limit, second the display refresh rate")
     }
 
     /// What the launch is doing, or why it stopped. Nil when the game isn't launching or running.
@@ -868,6 +889,7 @@ struct GameMenu: View {
                     Button("Cancel Scheduled Install", systemImage: "calendar.badge.minus") { model.cancelScheduledInstall(game.id) }
                 }
                 if isInstalled {
+                    WineProfileMenu(gameID: game.id, gameSheet: $gameSheet, compact: false)
                     Button("Game Settings…", systemImage: "slider.horizontal.3") { gameSheet = .settings(game.id) }
                     if model.hasLaunchDetails(game.id) {
                         Button("Launch Details…", systemImage: "clock.arrow.circlepath") { gameSheet = .launchDetails(game.id) }
@@ -898,6 +920,9 @@ struct GameMenu: View {
                     }
                     .disabled(folder == nil)
                     .help(folder == nil ? model.screenshotsHelp : "")
+                }
+                if isInstalled {
+                    Button("Show Session Logs", systemImage: "doc.text.magnifyingglass") { model.showSessionLogs(for: game.id) }
                 }
             }
             // Less frequent actions stay one level down, so the menu itself stays short.

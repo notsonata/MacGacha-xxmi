@@ -25,6 +25,7 @@ extension LaunchUIState {
 /// The footer's existing compatibility notes. Hosts-file evidence is independent.
 enum LaunchPresentationNote: Sendable, Equatable {
     case starRailSettingsMissing, surroundUnavailable, fpsUnlockUnavailable
+    case frameLimitLeftToGame(limit: Int, refreshHz: Int)
 }
 
 struct LaunchFailureInfo: Sendable, Equatable {
@@ -35,6 +36,7 @@ struct LaunchFailureInfo: Sendable, Equatable {
     var cause: LaunchFailureCause? = nil
     var diagnosis: LaunchDiagnosis? = nil
     var hostsFileRedirects: HostsFileRedirects? = nil
+    var sessionID: UUID? = nil
 
     static var locationUnavailableLine: String {
         String(localized: "Install location unavailable — connect the drive it's on")

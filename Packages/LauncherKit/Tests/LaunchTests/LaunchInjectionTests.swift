@@ -269,10 +269,12 @@ private func resolvedLaunch(_ f: ManagerFixture, selection: LaunchRuntimeSelecti
         #expect(order.all == ["prepare", "spawn"])
         let journal = try await f.journal()
         #expect(journal?.injection == configuration)
+        #expect(journal?.configuration?.modes == LaunchModes(mods: true))
         #expect(provider.finished.isEmpty)
 
         try await f.end(manager); await consumer.value
         #expect(provider.finished == [configuration])
+        #expect(try await manager.launchHistory().recent["starrail"]?.configuration.modes == LaunchModes(mods: true))
     }
 
     @Test func settingsHarvestFailureRemainsRetryable() async throws {
@@ -321,6 +323,7 @@ private func resolvedLaunch(_ f: ManagerFixture, selection: LaunchRuntimeSelecti
         #expect(provider.calls.count == 1)
         let journal = try await f.journal()
         #expect(journal?.injection == nil)
+        #expect(journal?.configuration?.modes == LaunchModes(mods: false))
 
         try await f.end(manager); await consumer.value
     }
@@ -754,6 +757,7 @@ private func resolvedLaunch(_ f: ManagerFixture, selection: LaunchRuntimeSelecti
         let diagnosis = try #require(failure.diagnosis)
         #expect(provider.calls.isEmpty && spawner.calls.isEmpty)
         #expect(diagnosis.moddedAttempt)
+        #expect(diagnosis.attempted?.modes == LaunchModes(mods: true))
         #expect(diagnosis.comparison?.changes == [.mods])
         #expect(diagnosis.retryID != nil)
     }
@@ -807,6 +811,7 @@ private func resolvedLaunch(_ f: ManagerFixture, selection: LaunchRuntimeSelecti
         let diagnosis = try #require(failure.diagnosis)
         #expect(spawner.calls.isEmpty)
         #expect(!diagnosis.moddedAttempt)
+        #expect(diagnosis.attempted?.modes == nil)
         #expect(diagnosis.comparison?.changes == [])
         #expect(diagnosis.retryID == nil)
         #expect(try await f.journal() == nil)

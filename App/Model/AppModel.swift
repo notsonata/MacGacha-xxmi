@@ -122,6 +122,9 @@ final class AppModel {
         }
     }
     private(set) var games: [String: GameState] = Dictionary(uniqueKeysWithValues: GameDefinition.all.map { ($0.id, GameState(status: .unknown)) })
+    var moveSuggestionHosts: [String: AdoptionHost] = [:]
+    @ObservationIgnored var moveSuggestionHistory: MoveSuggestionHistory
+    @ObservationIgnored var moveSuggestionChecks: [String: Task<Void, Never>] = [:]
     private(set) var gameRecords: [String: GameRecord] = [:]
     private(set) var localGameRecordsRead: Set<String> = []
     @ObservationIgnored var localGameRecordsTask: Task<Void, Never>?
@@ -145,8 +148,11 @@ final class AppModel {
     var isGameOperationRunning: Bool { gameOperation != nil }
     private(set) var isRuntimeOperationRunning = false
     @ObservationIgnored let updater: any AppUpdating
+    var updatePlay: UpdatePlayRequest?
+    @ObservationIgnored let isUserSessionUnlocked: @MainActor () -> Bool
     var notificationAuthorization: GameNotificationAuthorization = .notDetermined
     var notificationSelection: GameNotificationSelection?
+    var moveCompletion: GameMoveCompletion?
     @ObservationIgnored let notifications: any GameNotificationCenter
     @ObservationIgnored let notificationHistory: any GameNotificationHistoryAccess
     @ObservationIgnored let notificationIsFrontmost: @MainActor () -> Bool
@@ -232,9 +238,14 @@ final class AppModel {
     @ObservationIgnored var artTasks: [Region: Task<Void, Never>] = [:]
     @ObservationIgnored var regionLoadTasks: [Region: Task<Void, Never>] = [:]
     @ObservationIgnored var regionLoadingEnabled = true
+    @ObservationIgnored let moveDestinationProbe: any GameLocationProbing
+    @ObservationIgnored let home: URL
     @ObservationIgnored let defaults: UserDefaults?
     @ObservationIgnored let purgeableSpace: any PurgeableSpaceProbe
     @ObservationIgnored let gameServices: any GameServices
+    var installationScan: InstallationScanState = .idle
+    var installationScanFolder: URL?
+    @ObservationIgnored var installationScanTask: Task<Void, Never>?
     var gameLocationPauseReasons: [String: LauncherError] = [:]
     @ObservationIgnored var volumeEventTask: Task<Void, Never>?
     @ObservationIgnored private var volumeObservation: (any Sendable)?
@@ -274,7 +285,10 @@ final class AppModel {
     @ObservationIgnored var updateQueueWatchID: UUID?
     var gameOperation: GameOperationToken?
     private(set) var languageRestart: UUID?
-    func setLanguageRestart(_ value: UUID?) { languageRestart = value }
+    func setLanguageRestart(_ value: UUID?) {
+        if value != nil { updatePlay = nil }
+        languageRestart = value
+    }
     @ObservationIgnored var lastGameConsumerOutcome: (token: GameOperationToken, outcome: GameConsumerOutcome)?
     @ObservationIgnored let relaunch: @MainActor ([String]) async throws -> Void
     @ObservationIgnored let terminateAfterLanguageRestart: @MainActor () -> Void
@@ -344,6 +358,7 @@ final class AppModel {
     @ObservationIgnored var storageService: any StorageServicing
     @ObservationIgnored let storageCacheDirectory: URL?
     var dependencyHasRetainedVersions = false
+    @ObservationIgnored var dependencyCleanupProofs: Set<UUID> = []
     @ObservationIgnored var dependencyAutoUpdateTask: Task<Void, Never>?
     @ObservationIgnored var dependencyAutoUpdateGeneration = UUID()
     @ObservationIgnored var dependencyAutoUpdateSuppressed: Set<String> = []
@@ -355,6 +370,8 @@ final class AppModel {
         didSet { dockStartingIndicator.setStarting(launchStates.values.contains { $0.showsDockStarting }) }
     }
     var successfulLaunches: [String: SuccessfulLaunch] = [:]
+    var recentLaunches: [String: RecentLaunch] = [:]
+    @ObservationIgnored var launchHistoryRevision = UUID()
     var playTimeSummaries: [String: PlayTimeSummary] = [:]
     @ObservationIgnored lazy var playTimeLog = EventLog(directory: paths.logs)
     @ObservationIgnored var playTimeStartupTask: Task<Void, Never>?
@@ -365,6 +382,8 @@ final class AppModel {
     var recoveryNotices: [RecoveryNotice] = []
     var durableLaunchSettings: [String: LaunchSettings] = [:]
     var durableGlobalLaunchSettings = GlobalLaunchSettings()
+    var profileLabels: WineProfileLabels
+    var profileChoiceGameID: String?
     var launchSettingsCache: [String: LaunchSettings] = [:]
     var globalLaunchSettings = GlobalLaunchSettings() {
         didSet {
@@ -407,7 +426,8 @@ final class AppModel {
 
 
     init(paths: AppPaths = .standard(), manifest: RuntimeManifest? = nil,
-        services: (any RuntimeServices)? = nil, catalogAccess: (any RuntimeCatalogAccess)? = nil, defaults: UserDefaults? = .standard,
+        services: (any RuntimeServices)? = nil, catalogAccess: (any RuntimeCatalogAccess)? = nil, defaults: UserDefaults? = .standard, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        moveDestinationProbe: any GameLocationProbing = SystemGameLocationProbe(),
         artService: any GameArtProviding = EmptyGameArtProvider(),
         artServices: [Region: any GameArtProviding] = [:],
         eventsServices: [Region: any GameEventsProviding] = [:],
@@ -434,6 +454,7 @@ final class AppModel {
         notifications: any GameNotificationCenter = EmptyGameNotificationCenter(),
         notificationHistory: (any GameNotificationHistoryAccess)? = nil,
         notificationIsFrontmost: @escaping @MainActor () -> Bool = { NSApp?.isActive ?? true },
+        isUserSessionUnlocked: @escaping @MainActor () -> Bool = { true },
         notificationReveal: @escaping @MainActor () -> Void = {},
         notificationSettings: @escaping @MainActor () -> Void = {},
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
@@ -465,6 +486,7 @@ final class AppModel {
         self.notifications = notifications
         self.notificationHistory = notificationHistory ?? LiveGameNotificationHistory(store: GameNotificationHistory(paths: paths))
         self.notificationIsFrontmost = notificationIsFrontmost
+        self.isUserSessionUnlocked = isUserSessionUnlocked
         self.notificationReveal = notificationReveal
         self.notificationSettings = notificationSettings
         self.eventsServices = eventsServices
@@ -486,6 +508,10 @@ final class AppModel {
             ModSupportProfile.zzz.gameID: ModSupportStore(paths: paths, profile: .zzz),
         ]
         self.services = services ?? LiveRuntimeServices(paths: paths)
+        self.moveDestinationProbe = moveDestinationProbe
+        self.home = home
+        self.moveSuggestionHistory = MoveSuggestionHistory.load(defaults)
+        self.profileLabels = WineProfileLabels(defaults: defaults)
         self.defaults = defaults; self.now = now
         if let defaults { UserDefaultsBackgroundSelectionStore.migrateLegacyHonkaiSelection(in: defaults) }
         if defaults?.string(forKey: Self.selectedGameKey) == "honkai-impact-3rd" {
@@ -507,7 +533,7 @@ final class AppModel {
         }
         let stored = defaults?.string(forKey: "installRoot")
         self.installRoot = stored.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Games/MacGacha", isDirectory: true)
+            ?? home.appendingPathComponent("Games/MacGacha", isDirectory: true)
         rebuildRows()
         revalidateGameEvents()
         configureNotifications()
@@ -539,13 +565,25 @@ final class AppModel {
             if fraction == nil { state.timing?.remaining = nil }
         } else { state.timing = nil }
         games[id] = state
+        if let request = updatePlay, request.gameID == id, state.activity == nil {
+            switch (request.phase, state.status) {
+            case (.armed, .updateAvailable(_, request.version)), (.ready, .installed(tag: request.version)), (.updating, _):
+                break
+            default:
+                updatePlay = nil
+            }
+        }
     }
     func setGameRecord(_ id: String, _ record: GameRecord?) {
         gameRecords[id] = record
+        if let request = updatePlay, request.gameID == id, request.isReady,
+            !request.matches(record, profile: launchSettings(for: id).accountProfile) { updatePlay = nil }
         localGameRecordsRead.insert(id)
+        reconcileMoveSuggestion(id, record: record)
         if record?.installed == nil || record?.uninstalling == true { clearLaunchFailure(id) }
     }
     func markGameRecordUnread(_ id: String) {
+        setPlayAfterUpdate(false, for: id)
         if localGameRecordsRead.remove(id) != nil { gameRevisions[id] = UUID() }
         if var state = games[id] {
             state.status = .unknown
@@ -624,6 +662,7 @@ final class AppModel {
             displayNames: { ScreenDisplayNames.current() }, launchServices: launch, modSupportStore: modSupport,
             modSupportStores: modSupportStores, wishHistoryExporter: WishHistoryExporter(log: log),
             notifications: SystemGameNotificationCenter(), notificationIsFrontmost: { NSApp.isActive },
+            isUserSessionUnlocked: { AppModel.consoleIsUnlocked() },
             notificationReveal: { SystemGameNotificationCenter.revealLauncher() },
             notificationSettings: { SystemGameNotificationCenter.openSettings() }, updater: SparkleUpdaterService(), relaunch: { arguments in
                 let configuration = NSWorkspace.OpenConfiguration()
@@ -686,6 +725,7 @@ final class AppModel {
         notificationTask?.cancel(); notificationActivationTask?.cancel()
         eventsHydrationTask?.cancel(); eventsExpiryTask?.cancel(); eventsWindowTask?.cancel()
         volumeEventTask?.cancel()
+        installationScanTask?.cancel()
         updateQueueTimer?.cancel(); updateQueueTask?.cancel()
         gameTask?.cancel(); gameStartupTask?.cancel(); gameActivationTask?.cancel()
         for task in modSupportTasks.values { task.cancel() }
@@ -697,8 +737,18 @@ final class AppModel {
         if defaults?.data(forKey: LanguageRestartContinuation.defaultsKey) != nil { setLanguageRestart(UUID()) }
         startArtStartup()
         let eventsHydration = hydrateGameEvents()
-        defer { isStarting = false; scheduleDependencyAutoUpdates() }
+        defer {
+            isStarting = false
+            // The startup catalog check may finish while still starting, when
+            // the catalog cannot change. Follow once it has completed.
+            Task { [weak self] in
+                await self?.catalogRefreshTask?.value
+                await self?.followRecommendedRuntimeVersions()
+            }
+            scheduleDependencyAutoUpdates()
+        }
         refreshConnectedDisplays()
+        await captureDependencyCleanupProofs()
         await loadUpdateQueue()
         await ensureGameStartup().value
         await loadLocalGameRecords()
@@ -726,6 +776,7 @@ final class AppModel {
         for waiter in waiters { waiter.resume() }
         await refreshGames()
         await eventsHydration.value
+        for check in moveSuggestionChecks.values { await check.value }
         scheduleRuntimeCatalogRefresh()
         updater.start { [weak self] in self?.isBusyForUpdates ?? true }
         startupFinished = true
@@ -1192,6 +1243,10 @@ final class AppModel {
         }
     }
 
+    func showUnsupportedProfile() {
+        lastError = String(localized: "This Wine profile is unsupported. Choose another profile in the game menu before playing.")
+    }
+
     func show(_ error: any Error) {
         let error = launcherError(error)
         guard error != .cancelled else { return }
@@ -1266,7 +1321,8 @@ extension AppModel {
     static func preview(rows: [RuntimeRow] = sampleRows, consent: ConsentRequest? = nil,
         importState: ImportState? = nil, lastError: String? = nil,
         logLines: [String] = ["Runtime manager ready", "D3DMetal requires acceptance of Apple's license terms"],
-        games: [String: GameState] = sampleGameStates, region: Region = .global) -> AppModel {
+        games: [String: GameState] = sampleGameStates, region: Region = .global,
+        launchHistory: LaunchHistorySnapshot = LaunchHistorySnapshot()) -> AppModel {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacGacha-Preview-\(UUID().uuidString)")
         let gameServices = PreviewGameServices(states: games)
         var art: [Region: any GameArtProviding] = [:]
@@ -1286,7 +1342,10 @@ extension AppModel {
         }
         #endif
         let model = AppModel(paths: AppPaths(root: root), manifest: try? RuntimeManifest(components: []),
-            services: PreviewRuntimeServices(), defaults: nil, artServices: art, eventsServices: events, gameServices: gameServices)
+            services: PreviewRuntimeServices(), defaults: nil, artServices: art, eventsServices: events, gameServices: gameServices,
+            launchServices: PreviewLaunchServices(history: launchHistory))
+        model.recentLaunches = launchHistory.recent
+        model.successfulLaunches = launchHistory.successful
         model.regionLoadingEnabled = false; model.region = region; model.games = [:]
         for (id, state) in games {
             model.setGameRecord(id, try? gameServices.previewRecord(id))

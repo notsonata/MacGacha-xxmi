@@ -280,6 +280,97 @@ import TestSupport
         try GameRecordRules.checkLocation(alias.appendingPathComponent("Task16MissingVolume/Games/Test"), others: [], reserved: [])
     }
 
+    @Test func applicationSupportAllowsOnlyAdoptionOutsideProtectedTrees() throws {
+        let temp = try TempDir()
+        let library = temp.url.appendingPathComponent("Library")
+        let support = library.appendingPathComponent("Application Support")
+        let paths = AppPaths(root: support.appendingPathComponent("MacGacha"))
+        let game = support.appendingPathComponent("CrossOver/Bottles/Test/drive_c/Program Files/Genshin Impact Game")
+        try ContainedFileSystem(root: game).createRootDurably()
+        let reserved = [paths.root, paths.runtimes]
+        try GameRecordRules.$homeOverride.withValue(temp.url) {
+            try GameRecordRules.checkLocation(game, others: [], reserved: reserved, ownership: .adopted)
+            #expect(throws: LauncherError.unsafePath("install location")) {
+                try GameRecordRules.checkLocation(game, others: [], reserved: reserved)
+            }
+            for folder in [library, support] {
+                #expect(throws: LauncherError.unsafePath("install location")) {
+                    try GameRecordRules.checkLocation(folder, others: [], reserved: [], ownership: .adopted)
+                }
+            }
+            for folder in [paths.root, paths.games, paths.runtimes, paths.runtimes.appendingPathComponent("Wine"),
+                           game.deletingLastPathComponent(), game, game.appendingPathComponent("Data")] {
+                #expect(throws: LauncherError.unsafePath("install location")) {
+                    try GameRecordRules.checkLocation(folder, others: [sampleRecord(at: game)], reserved: reserved, ownership: .adopted)
+                }
+            }
+        }
+    }
+
+    @Test func adoptionProtectsReservedAnchors() throws {
+        let home = try TempDir()
+        // The home anchor exercises the same exception as a mounted app data root.
+        let game = home.url.appendingPathComponent("Prefixes/Test/drive_c/Game")
+        try GameRecordRules.$homeOverride.withValue(home.url) {
+            try GameRecordRules.checkLocation(game, others: [], reserved: [], ownership: .adopted)
+            try GameRecordRules.checkLocation(game, others: [], reserved: [home.url], ownership: .created)
+            #expect(throws: LauncherError.unsafePath("install location")) {
+                try GameRecordRules.checkLocation(game, others: [], reserved: [home.url], ownership: .adopted)
+            }
+        }
+    }
+
+    @Test func installLocationResolvesLinksBeforeMissingDirectories() throws {
+        let temp = try TempDir()
+        let link = temp.url.appendingPathComponent("Games")
+        let volume = URL(fileURLWithPath: "/Volumes/MacGacha-absent-\(UUID())", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: volume)
+        let root = try GameRecordRules.resolvedInstallLocation(link.appendingPathComponent("Missing/Games"))
+        #expect(GameLocation.volumeRoot(for: root)?.path == volume.path)
+        #expect(throws: LauncherError.installVolumeUnavailable) {
+            try SystemGameLocationProbe(mountedVolumes: { [] }).requireAvailable(at: root)
+        }
+    }
+
+    @Test func adoptionHostMatchesWholeComponents() throws {
+        let home = try TempDir()
+        let cases: [(String, AdoptionHost?)] = [
+            ("Library/Application Support/cRoSsOvEr/Bottles/Test/drive_c/Game", .crossOver),
+            ("Library/Application Support/CrossOverBackup/Game", .otherApp),
+            ("Library/Application Support/CrossOver/Cache/Game", .otherApp),
+            ("Library/Application Support/CrossOver/Bottles/Test", .otherApp),
+            ("library/containers/COM.isaacmarovitz.Whisky/bOTTLes/Test/Game", .whisky),
+            ("Library/Containers/com.isaacmarovitz.Whisky/Bottles/Test", .otherApp),
+            ("Library/Containers/com.isaacmarovitz.Whisky/Data/Test/Game", .otherApp),
+            ("Library/Containers/com.isaacmarovitz.WhiskyBeta/Game", .otherApp),
+            ("Library/Application Support/yAaGl OS/Game", .yaagl),
+            ("Library/Application Support/Yaagl/Game", .yaagl),
+            ("Library/Application Support/Another/Game", .otherApp),
+            ("Library/Application Support/MacGacha/Prefixes/Game", nil),
+            ("Library/Application Support", nil), ("Library/Containers", nil),
+            ("Library/Application Support Copy/Game", nil), ("Games/MacGacha/Game", nil),
+            ("Library/Other/Game", nil)
+        ]
+        for (path, expected) in cases {
+            let game = home.url.appendingPathComponent(path)
+            #expect(try AdoptionHost.classify(game, home: home.url) == expected, "\(path)")
+        }
+        #expect(try AdoptionHost.classify(URL(fileURLWithPath: "/Volumes/External/Game"), home: home.url) == nil)
+    }
+
+    @Test func adoptionHostResolvesAliasesOnEitherSide() throws {
+        let home = try TempDir()
+        let bottle = home.url.appendingPathComponent("Library/Application Support/CrossOver/Bottles/Test")
+        try ContainedFileSystem(root: bottle).createRootDurably()
+        let link = home.url.appendingPathComponent("Alias")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: bottle)
+        #expect(try AdoptionHost.classify(link.appendingPathComponent("Game"), home: home.url) == .crossOver)
+        let alias = URL(fileURLWithPath: "/System/Volumes/Data" + home.url.resolvingSymlinksInPath().path)
+        let relative = "Library/Application Support/CrossOver/Bottles/Test/Game"
+        #expect(try AdoptionHost.classify(alias.appendingPathComponent(relative), home: home.url) == .crossOver)
+        #expect(try AdoptionHost.classify(bottle.appendingPathComponent("Game"), home: alias) == .crossOver)
+    }
+
     @Test func reservedRootsRefused() throws {
         let temp = try TempDir()
         let support = temp.url.appendingPathComponent("Support")

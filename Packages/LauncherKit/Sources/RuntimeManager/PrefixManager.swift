@@ -283,6 +283,13 @@ struct NativeProxyOverrideOwnership: Codable, Equatable, Sendable {
     let createdAppKey: Bool
     let createdOverridesKey: Bool
 
+    /// The Global ZZZ prefix of any Wine profile: `zzz` for slot 1, `zzz-profile<N>` for
+    /// slots 2–8. Exact names only, so `zzz-cn` never qualifies.
+    static func covers(prefixNamespace: String?) -> Bool {
+        guard let prefixNamespace else { return false }
+        return prefixNamespace == game || (2...8).contains { prefixNamespace == "\(game)-profile\($0)" }
+    }
+
     static func record(createdAppKey: Bool, createdOverridesKey: Bool) -> Self {
         Self(schemaVersion: schema, game: game, target: target,
             values: Dictionary(uniqueKeysWithValues: valueNames.map { ($0, overrideText) }),

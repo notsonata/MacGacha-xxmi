@@ -9,17 +9,141 @@ import TestSupport
 @testable import Launch
 
 @Suite struct WinePrefixResetTests {
+    @Test func requestRemovesMarkersOfTheEditionOnly() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
+        let own = ["petit-planet-dxmt", "petit-planet-d3dmetal-wine-12", "petit-planet-dxmt-without-registry"]
+        let untouched = ["petit-planet-cn-dxmt", "petit-planet-other", ".petit-planet-dxmt", "genshin-dxmt"]
+        let marker = GameDataTransfer.markerName, keep = Data("keep".utf8)
+        for name in own + untouched {
+            try fs.writeAtomically(Data("marker".utf8), to: SafeRelativePath("Prefixes/\(name)/\(marker)"))
+            try fs.writeAtomically(keep, to: SafeRelativePath("Prefixes/\(name)/drive_c/keep"))
+        }
+        let registry = try SafeRelativePath("Prefixes/petit-planet-dxmt/user.reg")
+        try fs.writeAtomically(keep, to: registry)
+
+        let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector())
+        #expect(try await resetter.requestGameDataCopy(game: "petit-planet", profile: .primary) == 0)
+        #expect(try await resetter.requestGameDataCopy(game: "petit-planet", profile: .primary) == 0)
+
+        for name in own { #expect(try fs.itemType(at: SafeRelativePath("Prefixes/\(name)/\(marker)")) == nil) }
+        for name in untouched { #expect(try fs.itemType(at: SafeRelativePath("Prefixes/\(name)/\(marker)")) == .regularFile) }
+        for name in own + untouched { #expect(try fs.readFile(at: SafeRelativePath("Prefixes/\(name)/drive_c/keep"), maxBytes: 100) == keep) }
+        #expect(try fs.readFile(at: registry, maxBytes: 100) == keep)
+    }
+
+    @Test func requestReportsOlderPrefixCount() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
+        let log = EventLog(directory: paths.logs)
+        let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector(), log: log)
+        #expect(try await resetter.requestGameDataCopy(game: "petit-planet", profile: .primary) == 0)
+        for name in ["petit-planet-dxmt", "petit-planet-d3dmetal", "petit-planet-dxmt-wine-12", "petit-planet-cn-dxmt"] {
+            try fs.writeAtomically(Data("registry".utf8), to: SafeRelativePath("Prefixes/\(name)/user.reg"))
+        }
+        try fs.createDirectory(at: SafeRelativePath("Prefixes/petit-planet-d3dmetal-directory/user.reg"))
+        try fs.createSymbolicLink(at: SafeRelativePath("Prefixes/petit-planet-dxmt-linked-registry/user.reg"), target: "../petit-planet-dxmt/user.reg")
+        try fs.createSymbolicLink(at: SafeRelativePath("Prefixes/petit-planet-dxmt-linked-prefix"), target: "petit-planet-cn-dxmt")
+        let cnMarker = try SafeRelativePath("Prefixes/petit-planet-cn-dxmt/\(GameDataTransfer.markerName)")
+        try fs.writeAtomically(Data("marker".utf8), to: cnMarker)
+
+        #expect(try await resetter.requestGameDataCopy(game: "petit-planet", profile: .primary) == 2)
+        #expect(try fs.itemType(at: cnMarker) == .regularFile)
+
+        await log.flush()
+        let data = try Data(contentsOf: paths.logs.appendingPathComponent("macgacha.log"))
+        let events = try data.split(separator: 0x0A).map { try JSONDecoder().decode(EventLog.Record.self, from: $0) }
+        #expect(events.map(\.category) == ["gameData", "gameData"])
+        #expect(events.map(\.metadata) == [
+            ["outcome": "requested", "sources": "0", "values": "0", "albumEntries": "0"],
+            ["outcome": "requested", "sources": "2", "values": "0", "albumEntries": "0"],
+        ])
+    }
+
+    @Test func prefixCountReadsWithoutRemovingMarkersOrTakingTheSession() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
+        let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector())
+        #expect(try await resetter.gameDataPrefixCount(game: "petit-planet", profile: .primary) == 0)
+        for name in ["petit-planet-dxmt", "petit-planet-d3dmetal-wine-12", "petit-planet-cn-dxmt", "genshin-dxmt"] {
+            try fs.writeAtomically(Data("registry".utf8), to: SafeRelativePath("Prefixes/\(name)/user.reg"))
+        }
+        try fs.createDirectory(at: SafeRelativePath("Prefixes/petit-planet-dxmt-empty"))
+        let marker = try SafeRelativePath("Prefixes/petit-planet-dxmt/\(GameDataTransfer.markerName)")
+        try fs.writeAtomically(Data("marker".utf8), to: marker)
+        let lock = try InstallLock(fs: fs, path: SafeRelativePath("Games/petit-planet/.session.lock"))
+        defer { withExtendedLifetime(lock) {} }
+
+        #expect(try await resetter.gameDataPrefixCount(game: "petit-planet", profile: .primary) == 2)
+        #expect(try await resetter.gameDataPrefixCount(game: "petit-planet-cn", profile: .primary) == 1)
+        #expect(try fs.itemType(at: marker) == .regularFile)
+    }
+
+    @Test(arguments: ["launch-session.json", "move-journal.json", ".session.lock"])
+    func requestRefusesWithJournalOrHeldSession(file: String) async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
+        let marker = try SafeRelativePath("Prefixes/petit-planet-dxmt/\(GameDataTransfer.markerName)")
+        try fs.writeAtomically(Data("marker".utf8), to: marker)
+        let exclusion = try SafeRelativePath("Games/petit-planet/\(file)")
+        let lock: InstallLock?
+        if file == ".session.lock" { lock = try InstallLock(fs: fs, path: exclusion) }
+        else { lock = nil; try fs.writeAtomically(Data("malformed".utf8), to: exclusion) }
+        defer { withExtendedLifetime(lock) {} }
+
+        await #expect(throws: LauncherError.self) {
+            try await WinePrefixResetter(paths: paths, inspector: ResetIdleInspector()).requestGameDataCopy(game: "petit-planet", profile: .primary)
+        }
+        #expect(try fs.itemType(at: marker) == .regularFile)
+    }
+
+    @Test func requestDoesNotDeleteDirectoryNamedLikeMarker() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
+        let child = try SafeRelativePath("Prefixes/petit-planet-dxmt/\(GameDataTransfer.markerName)/keep")
+        let bytes = Data("keep".utf8)
+        try fs.writeAtomically(bytes, to: child)
+
+        await #expect(throws: LauncherError.self) {
+            try await WinePrefixResetter(paths: paths, inspector: ResetIdleInspector()).requestGameDataCopy(game: "petit-planet", profile: .primary)
+        }
+        #expect(try fs.readFile(at: child, maxBytes: 100) == bytes)
+    }
+
+    @Test func resetPreviewSharesEditionOwnershipWithResetAndRefusesNewPrefixes() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
+        let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector())
+        let empty = try await resetter.preview(game: "genshin")
+        #expect(empty.profileSlots.isEmpty)
+        #expect(empty.allocatedBytes == 0)
+        let entries = try ["genshin-old", "genshin-profile2-dxmt", "genshin-profile2-d3dmetal",
+            ".macgacha-retired-genshin-profile10-dxmt"].map { try SafeRelativePath("Prefixes/\($0)") }
+        for entry in entries {
+            try fs.writeAtomically(Data(repeating: 1, count: 8192), to: SafeRelativePath("\(entry)/user.reg"))
+        }
+        try fs.writeAtomically(Data(repeating: 1, count: 32768), to: SafeRelativePath("Prefixes/genshin-cn-profile3-dxmt/user.reg"))
+        let preview = try await resetter.preview(game: "genshin")
+        #expect(preview.profileSlots == ["1", "2", "10"])
+        #expect(preview.allocatedBytes == (try fs.allocatedBytes(at: entries)))
+        let extra = try SafeRelativePath("Prefixes/genshin-profile4-dxmt")
+        try fs.createDirectory(at: extra)
+        await #expect(throws: LauncherError.self) { try await resetter.reset(game: "genshin", preview: preview) }
+        for entry in entries + [extra] { #expect(try fs.itemType(at: entry) == .directory) }
+        try await resetter.reset(game: "genshin", preview: resetter.preview(game: "genshin"))
+        #expect(try await resetter.preview(game: "genshin").profileSlots.isEmpty)
+        #expect(try await resetter.preview(game: "genshin-cn").profileSlots == ["3"])
+    }
+
     @Test func removesOnlyExactEditionPrefixesAndPreservesOtherData() async throws {
         let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
-        for path in ["Prefixes/genshin-dxmt/keep", "Prefixes/genshin-old-bundle/keep", "Prefixes/genshin-cn-dxmt/keep",
-                     "Prefixes/zzz-dxmt/keep", "Games/genshin/record.json", "Games/genshin/recovery/keep", "launch-settings.json", "game/ScreenShot/photo"] {
+        let removed = ["Prefixes/genshin-dxmt", "Prefixes/genshin-old-bundle",
+                       "Prefixes/genshin-profile2-dxmt", "Prefixes/genshin-profile9-d3dmetal"]
+        let kept = ["Prefixes/genshin-cn-dxmt/keep", "Prefixes/genshin-cn-profile2-dxmt/keep",
+                    "Prefixes/zzz-dxmt/keep", "Games/genshin/record.json", "Games/genshin/recovery/keep",
+                    "launch-settings.json", "game/ScreenShot/photo"]
+        for path in removed.map({ $0 + "/keep" }) + kept {
             try fs.writeAtomically(Data("saved".utf8), to: SafeRelativePath(path))
         }
         try await WinePrefixResetter(paths: paths, inspector: ResetIdleInspector()).reset(game: "genshin")
-        #expect(try fs.itemType(at: SafeRelativePath("Prefixes/genshin-dxmt")) == nil)
-        #expect(try fs.itemType(at: SafeRelativePath("Prefixes/genshin-old-bundle")) == nil)
-        for path in ["Prefixes/genshin-cn-dxmt/keep", "Prefixes/zzz-dxmt/keep", "Games/genshin/record.json",
-                     "Games/genshin/recovery/keep", "launch-settings.json", "game/ScreenShot/photo"] {
+        for path in removed {
+            #expect(try fs.itemType(at: SafeRelativePath(path)) == nil)
+        }
+        for path in kept {
             #expect(try fs.readFile(at: SafeRelativePath(path), maxBytes: 100) == Data("saved".utf8))
         }
     }
@@ -121,4 +245,26 @@ private struct ResetIdleInspector: ProcessInspector {
     var inspect: @Sendable (String) throws -> [InspectedProcess] = { _ in [] }
     func isAlive(_ id: ProcessIdentity) -> Bool { false }
     func processes(environmentContains key: String, value: String, scope: ProcessInspectionScope) throws -> [InspectedProcess] { try inspect(value) }
+}
+
+extension WinePrefixResetTests {
+    @Test func manualCopyOnlyTouchesSelectedProfile() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
+        // The picker has switched to slot two while the durable preference is still slot one.
+        try LaunchSettingsStore(paths: paths).save(.defaults(for: "genshin"), for: "genshin")
+        let selected = ["genshin-profile2-dxmt", "genshin-profile2-d3dmetal"]
+        let others = ["genshin-dxmt", "genshin-profile3-dxmt", "genshin-cn-profile2-dxmt"]
+        for name in selected + others {
+            for file in ["user.reg", GameDataTransfer.markerName] {
+                try fs.writeAtomically(Data("test".utf8), to: SafeRelativePath("Prefixes/\(name)/\(file)"))
+            }
+        }
+        let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector())
+        #expect(try await resetter.gameDataPrefixCount(game: "genshin", profile: .second) == 2)
+        #expect(try await resetter.requestGameDataCopy(game: "genshin", profile: .second) == 1)
+        for name in selected + others {
+            let marker = try SafeRelativePath("Prefixes/\(name)/\(GameDataTransfer.markerName)")
+            #expect(try fs.itemType(at: marker) == (others.contains(name) ? .regularFile : nil))
+        }
+    }
 }
