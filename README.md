@@ -1,6 +1,6 @@
 # MacGacha XXMI — Star Rail and ZZZ mods on Apple Silicon
 
-> 🧪 **XXMI fork of [MacGacha](https://github.com/deruta74/MacGacha).** This fork adds 3DMigoto/XXMI mod support for **Honkai: Star Rail** and **Zenless Zone Zero** on top of upstream MacGacha. Fork builds are published separately: see [fork releases](https://github.com/notsonata/MacGacha-xxmi/releases/latest). The latest fork release, `v0.4.3-xxmi.1`, is based on upstream 0.4.3.
+> 🧪 **XXMI fork of [MacGacha](https://github.com/deruta74/MacGacha).** This fork adds 3DMigoto/XXMI mod support for **Honkai: Star Rail** and **Zenless Zone Zero** on top of upstream MacGacha. Fork builds are published separately: see [fork releases](https://github.com/notsonata/MacGacha-xxmi/releases/latest). The latest fork release, `v0.5.1-xxmi.1`, is based on upstream 0.5.1.
 
 MacGacha is a native macOS launcher for HoYoverse games on Apple Silicon. It installs, updates and verifies games from HoYoverse's official servers, manages the Wine, DXMT and D3DMetal runtimes, and starts each game with one click. This fork builds on that to load character and UI mods into the game. You don't need XXMI Launcher or a Windows machine.
 
@@ -61,7 +61,7 @@ Mod injection is off by default. Read [Is it safe?](#is-it-safe) before you enab
 
 | Component | Version |
 |---|---|
-| MacGacha (upstream base of this release) | 0.4.3 |
+| MacGacha (upstream base of this release) | 0.5.1 |
 | XXMI Libraries (3DMigoto core) | 1.2.3 |
 | SRMI package for Star Rail | 2.4.3 (`2.4.3-macgacha.4`) |
 | ZZMI package for ZZZ | 1.5.2 (`1.5.2-macgacha.2`) |
@@ -70,7 +70,7 @@ Mod injection is off by default. Read [Is it safe?](#is-it-safe) before you enab
 
 ## Private server mode (experimental, Star Rail only)
 
-This is in the source and not in a published release yet. It hasn't been verified in a live game under Wine.
+This mode is new in `v0.5.1-xxmi.1` and hasn't been verified in a live game under Wine.
 
 Global Honkai: Star Rail has an off-by-default **Private Server (Experimental)** section in the XXMI panel. It starts the game in a separate Wine prefix. For connections the game makes through MacGacha's session proxy, plain HTTP to official Star Rail and HoYoverse domains goes to your dispatch address and HTTPS connections to those domains are refused; connections that bypass the proxy aren't intercepted. Game asset downloads from `autopatchos.starrails.com` and `autopatchcn.bhsr.com` still pass through. The dispatch address can't be an official HoYoverse domain. It can start a March7thHoney folder you select, and it can place a patch DLL you select into that prefix. MacGacha bundles no server, patch DLL or game data. The private server prefix (`Prefixes/ps-starrail-*`) is separate from the official one: resetting Star Rail's Wine prefix doesn't touch it, and the Storage panel doesn't count or clean it. If the settings file is damaged, **Reset Private Server Settings** restores the defaults. Private servers break HoYoverse's terms. Never enter real HoYoverse account credentials.
 
@@ -100,7 +100,7 @@ This only changes MacGacha itself, not any system setting.
 
 ## Everything else from upstream MacGacha
 
-This fork tracks upstream releases. Highlights in the current release's base (0.4.3):
+This fork tracks upstream releases. Highlights in the current release's base (0.5.1):
 
 - **Installs, updates, verification and repair** from HoYoverse's official servers, with resumable, hash-checked downloads, voice packs, pre-downloads and a download speed limit.
 - **One-click Play and Set Up.** MacGacha prepares the Wine prefix, the runtimes and the anti-cheat workaround, starts the game and restores everything when it closes, including after a crash.
@@ -111,8 +111,7 @@ This fork tracks upstream releases. Highlights in the current release's base (0.
 - **14 interface languages** and the Mainland China editions (beta). Mod support is Global only.
 - **Honkai Impact 3rd** on five Global servers and in Mainland China, **Petit Planet**, and **Miliastra Sandbox** for Genshin Impact. These games never load mods.
 - A **download queue** with Install Later and Install/Update After Current, downloads while playing, **game shortcuts**, **Launch Details** with a one-time retry of the last working setup, and a warning when `/etc/hosts` redirects game servers.
-
-**In the source, not in a fork release yet** (upstream 0.4.4 to 0.5.1 and later fixes): up to eight **Wine profiles** per game, finding games you already have in CrossOver, Whisky, Yaagl and Games folders, game data carried over to a new Wine prefix, games on SMB network shares, frame limits that fit the display's refresh rate, tabbed settings, and **Report a Bug…**.
+- Up to eight **Wine profiles** per game, finding games you already have in CrossOver, Whisky, Yaagl and Games folders, game data carried over to a new Wine prefix, games on SMB network shares, frame limits that fit the display's refresh rate, **Play after update**, tabbed settings, and **Report a Bug…**.
 
 These upstream features haven't been tested together with mods. See the [upstream README](https://github.com/deruta74/MacGacha#readme) and [upstream roadmap](https://github.com/deruta74/MacGacha/blob/main/ROADMAP.md) for details and performance measurements.
 
@@ -122,7 +121,7 @@ These upstream features haven't been tested together with mods. See the [upstrea
 
 | Problem | Where to report |
 |---|---|
-| Mods, XXMI, SRMI or ZZMI: injection, the XXMI panel, mod import, broken or missing mod rendering, mod menus, **Apply Mods to Running Game**, F10 reloads, crashes only with **Mods** on; the experimental Star Rail private server mode in source builds | [This fork's issues](https://github.com/notsonata/MacGacha-xxmi/issues) |
+| Mods, XXMI, SRMI or ZZMI: injection, the XXMI panel, mod import, broken or missing mod rendering, mod menus, **Apply Mods to Running Game**, F10 reloads, crashes only with **Mods** on; the experimental Star Rail private server mode | [This fork's issues](https://github.com/notsonata/MacGacha-xxmi/issues) |
 | Everything else: installing, updating or verifying games, downloads, runtimes and Wine, launching without mods, performance, the launcher's interface | [Upstream MacGacha issues](https://github.com/deruta74/MacGacha/issues) |
 
 Not sure which it is? Turn **Mods** (and the private server mode, if you use it) off and try again. If the problem is still there, it belongs upstream. Please don't report problems to upstream that only happen with this fork's mod support or private server mode.

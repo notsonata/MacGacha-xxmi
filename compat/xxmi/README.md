@@ -12,10 +12,10 @@ release output stay out of Git.
 
 ## Released state
 
-The current app release is `v0.4.3-xxmi.1` (Latest):
-<https://github.com/notsonata/MacGacha-xxmi/releases/tag/v0.4.3-xxmi.1>
+The current app release is `v0.5.1-xxmi.1` (Latest):
+<https://github.com/notsonata/MacGacha-xxmi/releases/tag/v0.5.1-xxmi.1>
 
-It is based on MacGacha 0.4.3 (build 14) and bundles HSR package
+It is based on MacGacha 0.5.1 (build 15) and bundles HSR package
 `2.4.3-macgacha.4` and ZZZ package `1.5.2-macgacha.2`, both built from XXMI
 Libraries v1.2.3 with SRMI v2.4.3 and ZZMI v1.5.2. These are the same packages
 as in `v0.3.2-xxmi.1` (build 13), so their package releases are unchanged. Its
@@ -23,7 +23,7 @@ uploaded assets are:
 
 | Asset | Contents |
 | --- | --- |
-| `MacGacha-0.4.3-xxmi.1.dmg` | The app, with both verified packages bundled. |
+| `MacGacha-0.5.1-xxmi.1.dmg` | The app, with both verified packages bundled. |
 | `XXMI-HSR-2.4.3-macgacha.4.zip` | Standalone HSR package. |
 | `XXMI-ZZZ-1.5.2-macgacha.2.zip` | Standalone ZZZ package. |
 
@@ -87,7 +87,7 @@ new runner must be validated before it replaces the pinned hash.
 ## Current compatibility update
 
 The checked-in pins describe the compatibility packages released with
-`v0.3.2-xxmi.1` and bundled again in `v0.4.3-xxmi.1`, `2.4.3-macgacha.4` and
+`v0.3.2-xxmi.1` and bundled again in `v0.5.1-xxmi.1`, `2.4.3-macgacha.4` and
 `1.5.2-macgacha.2`. They differ from the packages
 released with `v0.3.0-xxmi.1` (`2.4.3-macgacha.3`, `1.5.2-macgacha.1`) only in
 `payload/d3d11.dll`, which adds
